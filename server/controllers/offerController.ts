@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import crypto from 'node:crypto';
 import { db } from '../db/store';
 import { IOfferDocument } from '../db/schema';
 import { Offer } from '../../src/types';
@@ -67,7 +68,7 @@ export async function createOffer(req: Request, res: Response): Promise<void> {
     }
 
     const { productId, amount, notes } = req.body;
-    if (!productId || typeof amount !== 'number' || amount <= 0) {
+    if (!productId || typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
       res.status(400).json({ success: false, error: 'Product ID and valid offer amount required.' });
       return;
     }
@@ -83,13 +84,13 @@ export async function createOffer(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    if (prod.status === 'sold') {
-      res.status(400).json({ success: false, error: 'This item has already been marked as sold.' });
+    if (prod.status !== 'active') {
+      res.status(400).json({ success: false, error: 'Offers can only be made on active listings.' });
       return;
     }
 
     const newOffer: IOfferDocument = {
-      _id: `offer-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      _id: `offer-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       productId,
       buyerId,
       sellerId: prod.sellerId,
@@ -105,7 +106,7 @@ export async function createOffer(req: Request, res: Response): Promise<void> {
     let conv = await db.findConversation(productId, buyerId, prod.sellerId);
     if (!conv) {
       conv = await db.createConversation({
-        _id: `conv-${Date.now()}`,
+        _id: `conv-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
         productId,
         participantIds: [buyerId, prod.sellerId],
         lastMessage: `Submitted an offer of ৳ ${amount.toLocaleString()}`,
@@ -125,7 +126,7 @@ export async function createOffer(req: Request, res: Response): Promise<void> {
     }
 
     await db.createMessage({
-      _id: `msg-${Date.now()}`,
+      _id: `msg-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       conversationId: conv._id,
       senderId: buyerId,
       receiverId: prod.sellerId,
@@ -151,8 +152,7 @@ export async function acceptOffer(req: Request, res: Response): Promise<void> {
     const userId = req.user?._id;
     const { id } = req.params;
 
-    const offers = await db.getAllOffers();
-    const offer = offers.find((o) => o._id === id);
+    const offer = await db.findOfferById(id);
     if (!offer) {
       res.status(404).json({ success: false, error: 'Offer not found.' });
       return;
@@ -163,9 +163,14 @@ export async function acceptOffer(req: Request, res: Response): Promise<void> {
       return;
     }
 
+    if (offer.status !== 'PENDING') {
+      res.status(400).json({ success: false, error: `Cannot accept an offer that is already ${offer.status.toLowerCase()}.` });
+      return;
+    }
+
     const updated = await db.updateOfferStatus(id, 'ACCEPTED');
     if (!updated) {
-      res.status(500).json({ success: false, error: 'Failed to update offer.' });
+      res.status(409).json({ success: false, error: 'Offer could not be accepted because its status changed.' });
       return;
     }
 
@@ -174,7 +179,11 @@ export async function acceptOffer(req: Request, res: Response): Promise<void> {
       data: await formatOffer(updated),
       message: 'Offer accepted! The item is now marked as sold.',
     });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.message === 'PRODUCT_ALREADY_SOLD') {
+      res.status(409).json({ success: false, error: 'This item has already been sold.' });
+      return;
+    }
     res.status(500).json({ success: false, error: 'Failed to accept offer.' });
   }
 }
@@ -184,8 +193,7 @@ export async function rejectOffer(req: Request, res: Response): Promise<void> {
     const userId = req.user?._id;
     const { id } = req.params;
 
-    const offers = await db.getAllOffers();
-    const offer = offers.find((o) => o._id === id);
+    const offer = await db.findOfferById(id);
     if (!offer) {
       res.status(404).json({ success: false, error: 'Offer not found.' });
       return;
@@ -193,6 +201,11 @@ export async function rejectOffer(req: Request, res: Response): Promise<void> {
 
     if (offer.sellerId !== userId) {
       res.status(403).json({ success: false, error: 'Only the seller can reject this offer.' });
+      return;
+    }
+
+    if (offer.status !== 'PENDING') {
+      res.status(400).json({ success: false, error: `Cannot reject an offer that is already ${offer.status.toLowerCase()}.` });
       return;
     }
 
@@ -212,8 +225,7 @@ export async function cancelOffer(req: Request, res: Response): Promise<void> {
     const userId = req.user?._id;
     const { id } = req.params;
 
-    const offers = await db.getAllOffers();
-    const offer = offers.find((o) => o._id === id);
+    const offer = await db.findOfferById(id);
     if (!offer) {
       res.status(404).json({ success: false, error: 'Offer not found.' });
       return;
@@ -221,6 +233,11 @@ export async function cancelOffer(req: Request, res: Response): Promise<void> {
 
     if (offer.buyerId !== userId) {
       res.status(403).json({ success: false, error: 'Only the buyer can cancel this offer.' });
+      return;
+    }
+
+    if (offer.status !== 'PENDING') {
+      res.status(400).json({ success: false, error: `Cannot cancel an offer that is already ${offer.status.toLowerCase()}.` });
       return;
     }
 

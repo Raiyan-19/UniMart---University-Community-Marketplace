@@ -47,7 +47,6 @@ export function setStoredToken(token: string | null, userId?: string) {
 
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
-  const userId = localStorage.getItem(ACTIVE_USER_ID_KEY);
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -56,9 +55,6 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
-  }
-  if (userId) {
-    headers['x-user-id'] = userId;
   }
 
   const response = await fetch(endpoint, {
@@ -191,6 +187,9 @@ export const userApi = {
   getProfile: () =>
     request<ApiResponse<User>>('/api/users/profile'),
 
+  getDashboardSummary: () =>
+    request<ApiResponse<{ myListings: number; savedItems: number; messages: number }>>('/api/users/dashboard-summary'),
+
   updateProfile: (payload: Partial<User>) =>
     request<ApiResponse<User>>('/api/users/profile', {
       method: 'PUT',
@@ -304,6 +303,8 @@ export const productsApi = {
     sellerType?: string;
     status?: string;
     sort?: string;
+    limit?: number;
+    offset?: number;
   }) => {
     const q = new URLSearchParams();
     if (params) {
@@ -473,6 +474,12 @@ export const chatApi = {
     request<ApiResponse<Conversation>>('/api/chat/start', {
       method: 'POST',
       body: JSON.stringify({ productId, initialMessage }),
+    }),
+
+  startServiceConversation: (serviceId: string, initialMessage?: string) =>
+    request<ApiResponse<Conversation>>('/api/chat/start', {
+      method: 'POST',
+      body: JSON.stringify({ serviceId, initialMessage }),
     }),
 };
 

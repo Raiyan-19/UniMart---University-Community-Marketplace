@@ -64,8 +64,10 @@ export const MakeOfferModal: React.FC<MakeOfferModalProps> = ({
             <h3 className="font-bold text-gray-900 text-base">Make an Offer</h3>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-gray-200 text-gray-500 hover:text-gray-900"
+            aria-label="Close modal"
+            className="p-1.5 rounded-full hover:bg-gray-200 text-gray-500 hover:text-gray-900 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -95,7 +97,7 @@ export const MakeOfferModal: React.FC<MakeOfferModalProps> = ({
                 Asking price: <span className="font-bold text-gray-800">৳ {product.price.toLocaleString()}</span>
               </p>
               <p className="text-[11px] text-emerald-700">
-                Seller: {product.sellerName} ({product.universityShortName || 'BAUST'})
+                Seller: {product.sellerName} ({product.universityShortName || 'Campus'})
               </p>
             </div>
           </div>
@@ -151,8 +153,8 @@ export const MakeOfferModal: React.FC<MakeOfferModalProps> = ({
               </span>
               <input
                 type="number"
-                min="10"
-                step="10"
+                min="1"
+                step="1"
                 value={amount}
                 onChange={(e) => setAmount(Number(e.target.value))}
                 required

@@ -46,18 +46,24 @@ import { useToast } from '../../context/ToastContext';
 import { useUniversity } from '../../context/UniversityContext';
 import { useAuth } from '../../context/AuthContext';
 
-// Helper for Browser CSV Exports
+// Helper for Browser CSV Exports (with Blob download & CSV formula injection protection)
 function downloadCSV(rows: (string | number)[][], filename: string) {
+  const sanitizeCell = (val: string | number) => {
+    const str = String(val);
+    const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  };
   const csvContent =
-    'data:text/csv;charset=utf-8,\uFEFF' +
-    rows.map((row) => row.map((val) => `"${String(val).replace(/"/g, '""')}"`).join(',')).join('\n');
-  const encodedUri = encodeURI(csvContent);
+    '\uFEFF' + rows.map((row) => row.map(sanitizeCell).join(',')).join('\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  link.setAttribute('href', encodedUri);
+  link.setAttribute('href', url);
   link.setAttribute('download', filename);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
 
 export const AdminDashboard: React.FC = () => {
@@ -154,6 +160,17 @@ export const AdminDashboard: React.FC = () => {
   // Audit Logs State & Filters
   const [auditActionFilter, setAuditActionFilter] = useState<string>('ALL');
   const [auditSearch, setAuditSearch] = useState('');
+
+  // In-app Confirmation / Reason Modal State
+  const [confirmModal, setConfirmModal] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    danger?: boolean;
+    withReasonInput?: boolean;
+    onConfirm: (reason?: string) => Promise<void> | void;
+  } | null>(null);
+  const [confirmReason, setConfirmReason] = useState('');
 
   // 1. Load Stats
   const loadStats = useCallback(async () => {
@@ -463,14 +480,7 @@ export const AdminDashboard: React.FC = () => {
   };
 
   // User Status Toggle (Suspend / Activate)
-  const handleToggleStatus = async (userToUpdate: User) => {
-    const nextStatus = userToUpdate.status === 'active' ? 'suspended' : 'active';
-    if (nextStatus === 'suspended') {
-      const confirmed = window.confirm(
-        `Are you sure you want to suspend "${userToUpdate.name}"? They will lose access to buying, selling, and messaging.`
-      );
-      if (!confirmed) return;
-    }
+  const executeToggleStatus = async (userToUpdate: User, nextStatus: 'active' | 'suspended') => {
     try {
       const res = await adminApi.updateStatus(userToUpdate.id, nextStatus);
       if (res.success && res.data) {
@@ -484,6 +494,22 @@ export const AdminDashboard: React.FC = () => {
     } catch (err: any) {
       error('Action Failed', err.message);
     }
+  };
+
+  const handleToggleStatus = (userToUpdate: User) => {
+    const nextStatus = userToUpdate.status === 'active' ? 'suspended' : 'active';
+    if (nextStatus === 'suspended') {
+      setConfirmReason('');
+      setConfirmModal({
+        title: 'Suspend User Account?',
+        message: `Are you sure you want to suspend "${userToUpdate.name}"? They will lose access to buying, selling, and messaging.`,
+        confirmLabel: 'Suspend Account',
+        danger: true,
+        onConfirm: () => executeToggleStatus(userToUpdate, nextStatus),
+      });
+      return;
+    }
+    executeToggleStatus(userToUpdate, nextStatus);
   };
 
   // User Role Change
@@ -502,12 +528,7 @@ export const AdminDashboard: React.FC = () => {
   };
 
   // Listing Moderation: Toggle Status
-  const handleToggleListingStatus = async (listing: Product) => {
-    const nextStatus = listing.status === 'active' ? 'suspended' : 'active';
-    let reason = '';
-    if (nextStatus === 'suspended') {
-      reason = prompt('Enter moderation reason for suspending this listing:', 'Content policy violation / safety review') || 'Administrative review';
-    }
+  const executeToggleListingStatus = async (listing: Product, nextStatus: string, reason = '') => {
     try {
       const res = await adminApi.updateListingStatus(listing.id, nextStatus as any, reason);
       if (res.success) {
@@ -521,23 +542,49 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  // Listing Moderation: Delete Listing
-  const handleDeleteListing = async (id: string, title: string) => {
-    if (!confirm(`Are you sure you want to permanently delete listing "${title}"? This cannot be undone.`)) return;
-    try {
-      const res = await adminApi.deleteListing(id);
-      if (res.success) {
-        success('Listing Deleted', `"${title}" has been removed from campus listings.`);
-        setListingsList((prev) => prev.filter((p) => p.id !== id));
-        if (selectedListingForPreview?.id === id) {
-          setSelectedListingForPreview(null);
-        }
-        loadStats();
-        loadAuditLogs();
-      }
-    } catch (err: any) {
-      error('Delete Failed', err.message);
+  const handleToggleListingStatus = (listing: Product) => {
+    const nextStatus = listing.status === 'active' ? 'suspended' : 'active';
+    if (nextStatus === 'suspended') {
+      setConfirmReason('Content policy violation / safety review');
+      setConfirmModal({
+        title: 'Suspend Listing?',
+        message: `Provide a moderation reason for suspending "${listing.title}".`,
+        confirmLabel: 'Suspend Listing',
+        danger: true,
+        withReasonInput: true,
+        onConfirm: (reasonText) =>
+          executeToggleListingStatus(listing, nextStatus, reasonText?.trim() || 'Administrative review'),
+      });
+      return;
     }
+    executeToggleListingStatus(listing, nextStatus, '');
+  };
+
+  // Listing Moderation: Delete Listing
+  const handleDeleteListing = (id: string, title: string) => {
+    setConfirmReason('');
+    setConfirmModal({
+      title: 'Delete Listing Permanently?',
+      message: `Are you sure you want to permanently delete "${title}"? This action cannot be undone.`,
+      confirmLabel: 'Delete Listing',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          const res = await adminApi.deleteListing(id);
+          if (res.success) {
+            success('Listing Deleted', `"${title}" has been removed from campus listings.`);
+            setListingsList((prev) => prev.filter((p) => p.id !== id));
+            if (selectedListingForPreview?.id === id) {
+              setSelectedListingForPreview(null);
+            }
+            loadStats();
+            loadAuditLogs();
+          }
+        } catch (err: any) {
+          error('Delete Failed', err.message);
+        }
+      },
+    });
   };
 
   // University Save
@@ -578,19 +625,27 @@ export const AdminDashboard: React.FC = () => {
   };
 
   // Delete University
-  const handleDeleteUniversity = async (id: string, name: string) => {
-    if (!confirm(`Are you sure you want to remove "${name}" and all its linked departments? This action cannot be undone.`)) return;
-    try {
-      const res = await universityApi.deleteUniversity(id);
-      if (res.success) {
-        success('Campus Removed', `${name} has been removed from active registries.`);
-        refreshUniversities();
-        loadStats();
-        loadAuditLogs();
-      }
-    } catch (err: any) {
-      error('Delete Failed', err.message);
-    }
+  const handleDeleteUniversity = (id: string, name: string) => {
+    setConfirmReason('');
+    setConfirmModal({
+      title: 'Remove University?',
+      message: `Are you sure you want to remove "${name}" and all its linked departments? This action cannot be undone.`,
+      confirmLabel: 'Remove Campus',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          const res = await universityApi.deleteUniversity(id);
+          if (res.success) {
+            success('Campus Removed', `${name} has been removed from active registries.`);
+            refreshUniversities();
+            loadStats();
+            loadAuditLogs();
+          }
+        } catch (err: any) {
+          error('Delete Failed', err.message);
+        }
+      },
+    });
   };
 
   // Department Save
@@ -626,19 +681,27 @@ export const AdminDashboard: React.FC = () => {
   };
 
   // Delete Department
-  const handleDeleteDepartment = async (id: string, name: string) => {
-    if (!confirm(`Are you sure you want to remove department "${name}"?`)) return;
-    try {
-      const res = await universityApi.deleteDepartment(id);
-      if (res.success) {
-        success('Department Removed', `${name} deleted.`);
-        refreshUniversities();
-        loadStats();
-        loadAuditLogs();
-      }
-    } catch (err: any) {
-      error('Delete Failed', err.message);
-    }
+  const handleDeleteDepartment = (id: string, name: string) => {
+    setConfirmReason('');
+    setConfirmModal({
+      title: 'Remove Department?',
+      message: `Are you sure you want to remove department "${name}"?`,
+      confirmLabel: 'Remove Department',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          const res = await universityApi.deleteDepartment(id);
+          if (res.success) {
+            success('Department Removed', `${name} deleted.`);
+            refreshUniversities();
+            loadStats();
+            loadAuditLogs();
+          }
+        } catch (err: any) {
+          error('Delete Failed', err.message);
+        }
+      },
+    });
   };
 
   // Moderation Resolution
@@ -684,18 +747,26 @@ export const AdminDashboard: React.FC = () => {
   };
 
   // Service Category Delete
-  const handleDeleteCategory = async (catName: string) => {
-    if (!confirm(`Are you sure you want to remove category "${catName}"?`)) return;
-    try {
-      const res = await adminApi.deleteServiceCategory(catName);
-      if (res.success && res.data) {
-        setServiceCategories(res.data);
-        success('Category Removed', `Category "${catName}" has been removed.`);
-        loadAuditLogs();
-      }
-    } catch (err: any) {
-      error('Failed to Remove', err.message || 'Error removing category');
-    }
+  const handleDeleteCategory = (catName: string) => {
+    setConfirmReason('');
+    setConfirmModal({
+      title: 'Remove Service Category?',
+      message: `Are you sure you want to remove category "${catName}"?`,
+      confirmLabel: 'Remove Category',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          const res = await adminApi.deleteServiceCategory(catName);
+          if (res.success && res.data) {
+            setServiceCategories(res.data);
+            success('Category Removed', `Category "${catName}" has been removed.`);
+            loadAuditLogs();
+          }
+        } catch (err: any) {
+          error('Failed to Remove', err.message || 'Error removing category');
+        }
+      },
+    });
   };
 
   // Guide Save
@@ -738,18 +809,26 @@ export const AdminDashboard: React.FC = () => {
   };
 
   // Guide Delete
-  const handleDeleteGuide = async (id: string, title: string) => {
-    if (!confirm(`Are you sure you want to remove guide "${title}"?`)) return;
-    try {
-      const res = await guidesApi.delete(id);
-      if (res.success) {
-        success('Guide Deleted', `"${title}" has been removed.`);
-        loadGuides();
-        loadAuditLogs();
-      }
-    } catch (err: any) {
-      error('Failed to Delete', err.message || 'Error deleting guide');
-    }
+  const handleDeleteGuide = (id: string, title: string) => {
+    setConfirmReason('');
+    setConfirmModal({
+      title: 'Delete Campus Guide?',
+      message: `Are you sure you want to remove guide "${title}"?`,
+      confirmLabel: 'Delete Guide',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          const res = await guidesApi.delete(id);
+          if (res.success) {
+            success('Guide Deleted', `"${title}" has been removed.`);
+            loadGuides();
+            loadAuditLogs();
+          }
+        } catch (err: any) {
+          error('Failed to Delete', err.message || 'Error deleting guide');
+        }
+      },
+    });
   };
 
   // CSV Export Handlers
@@ -3204,6 +3283,56 @@ export const AdminDashboard: React.FC = () => {
                 className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"
               >
                 Close Preview
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation / Moderation Reason Modal */}
+      {confirmModal && (
+        <div
+          className="fixed inset-0 z-60 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setConfirmModal(null)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-extrabold text-slate-900">{confirmModal.title}</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">{confirmModal.message}</p>
+
+            {confirmModal.withReasonInput && (
+              <textarea
+                rows={3}
+                value={confirmReason}
+                onChange={(e) => setConfirmReason(e.target.value)}
+                placeholder="Enter reason..."
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:border-emerald-600 focus:outline-none resize-none"
+              />
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const action = confirmModal.onConfirm;
+                  const reasonVal = confirmReason;
+                  setConfirmModal(null);
+                  await action(reasonVal);
+                }}
+                className={`px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer ${
+                  confirmModal.danger ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-700 hover:bg-emerald-800'
+                }`}
+              >
+                {confirmModal.confirmLabel}
               </button>
             </div>
           </div>

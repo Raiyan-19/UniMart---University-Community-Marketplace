@@ -13,13 +13,15 @@ declare global {
   }
 }
 
-const JWT_SECRET =
-  process.env.JWT_SECRET ||
-  'unimart-dev-fallback-secret-change-in-production-min-32-chars';
+const envJwtSecret = process.env.JWT_SECRET?.trim();
 
-if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
-  console.warn('[Auth] WARNING: JWT_SECRET is not set in production environment!');
+if (process.env.NODE_ENV === 'production' && !envJwtSecret) {
+  throw new Error('[Auth] FATAL: JWT_SECRET environment variable must be set in production.');
 }
+
+const JWT_SECRET =
+  envJwtSecret ||
+  'unimart-dev-fallback-secret-change-in-production-min-32-chars';
 
 export interface JwtPayload {
   userId: string;

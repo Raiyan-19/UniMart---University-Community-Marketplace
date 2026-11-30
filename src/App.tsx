@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, Suspense, lazy } from 'react';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { UniversityProvider, useUniversity } from './context/UniversityContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -11,26 +11,53 @@ import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
 import { MobileNav } from './components/layout/MobileNav';
 import { HomeDashboard } from './components/home/HomeDashboard';
-import { ProfileSettingsView } from './components/profile/ProfileSettingsView';
-import { AdminDashboard } from './components/admin/AdminDashboard';
 import { BrowseMarketplaceView } from './components/marketplace/BrowseMarketplaceView';
-import { MyListingsView } from './components/marketplace/MyListingsView';
-import { SavedItemsView } from './components/marketplace/SavedItemsView';
-import { MessagesChatView } from './components/chat/MessagesChatView';
-import { ServicesView } from './components/services/ServicesView';
-import { GraduatingSaleView } from './components/graduating/GraduatingSaleView';
-import { HelpSupportView } from './components/support/HelpSupportView';
-import { GuidesView } from './components/guides/GuidesView';
-import { ProductDetailsModal } from './components/marketplace/ProductDetailsModal';
-import { MakeOfferModal } from './components/marketplace/MakeOfferModal';
-import { CreateListingModal } from './components/marketplace/CreateListingModal';
-import { ReportProblemModal } from './components/support/ReportProblemModal';
 import { AuthModal, AuthMode } from './components/auth/AuthModal';
 import { NotificationDrawer } from './components/notifications/NotificationDrawer';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { Product } from './types';
 import { productsApi, notificationApi, chatApi } from './services/api';
 import { parseCurrentRoute, buildRouteUrl, isProtectedRoute } from './utils/routing';
+
+const ProfileSettingsView = lazy(() =>
+  import('./components/profile/ProfileSettingsView').then((m) => ({ default: m.ProfileSettingsView }))
+);
+const AdminDashboard = lazy(() =>
+  import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+const MyListingsView = lazy(() =>
+  import('./components/marketplace/MyListingsView').then((m) => ({ default: m.MyListingsView }))
+);
+const SavedItemsView = lazy(() =>
+  import('./components/marketplace/SavedItemsView').then((m) => ({ default: m.SavedItemsView }))
+);
+const MessagesChatView = lazy(() =>
+  import('./components/chat/MessagesChatView').then((m) => ({ default: m.MessagesChatView }))
+);
+const ServicesView = lazy(() =>
+  import('./components/services/ServicesView').then((m) => ({ default: m.ServicesView }))
+);
+const GraduatingSaleView = lazy(() =>
+  import('./components/graduating/GraduatingSaleView').then((m) => ({ default: m.GraduatingSaleView }))
+);
+const HelpSupportView = lazy(() =>
+  import('./components/support/HelpSupportView').then((m) => ({ default: m.HelpSupportView }))
+);
+const GuidesView = lazy(() =>
+  import('./components/guides/GuidesView').then((m) => ({ default: m.GuidesView }))
+);
+const ProductDetailsModal = lazy(() =>
+  import('./components/marketplace/ProductDetailsModal').then((m) => ({ default: m.ProductDetailsModal }))
+);
+const MakeOfferModal = lazy(() =>
+  import('./components/marketplace/MakeOfferModal').then((m) => ({ default: m.MakeOfferModal }))
+);
+const CreateListingModal = lazy(() =>
+  import('./components/marketplace/CreateListingModal').then((m) => ({ default: m.CreateListingModal }))
+);
+const ReportProblemModal = lazy(() =>
+  import('./components/support/ReportProblemModal').then((m) => ({ default: m.ReportProblemModal }))
+);
 
 function MainLayout() {
   const { user, requiresEmailVerification, dismissEmailVerification, isAuthenticated, isLoading: isAuthLoading } = useAuth();
@@ -90,7 +117,11 @@ function MainLayout() {
     }
 
     syncUnreadCounts();
-    const interval = setInterval(syncUnreadCounts, 10000);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncUnreadCounts();
+      }
+    }, 25000);
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         syncUnreadCounts();
@@ -112,8 +143,41 @@ function MainLayout() {
   const [isCreateListingOpen, setIsCreateListingOpen] = useState<boolean>(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>(initialRoute.category || 'all');
+  const [activeChatConversationId, setActiveChatConversationId] = useState<string | null>(null);
 
   const mainContentRef = React.useRef<HTMLElement>(null);
+
+  // Update dynamic document title and meta description per active view/product
+  useEffect(() => {
+    const viewTitles: Record<string, string> = {
+      home: 'UniMart - University Community Marketplace',
+      browse: 'Browse Campus Listings | UniMart',
+      'my-listings': 'My Listings | UniMart',
+      messages: 'Messages | UniMart',
+      saved: 'Saved Items | UniMart',
+      services: 'Campus Services | UniMart',
+      'graduating-sale': 'Graduating Senior Clearance | UniMart',
+      guides: 'Campus Guides & Safety | UniMart',
+      help: 'Help & Support | UniMart',
+      settings: 'Profile & Settings | UniMart',
+      admin: 'Admin Control Panel | UniMart',
+    };
+
+    const nextTitle = selectedProduct
+      ? `${selectedProduct.title} (৳ ${selectedProduct.price.toLocaleString()}) | UniMart`
+      : viewTitles[currentView] || 'UniMart - University Community Marketplace';
+    document.title = nextTitle;
+
+    const metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc) {
+      metaDesc.setAttribute(
+        'content',
+        selectedProduct
+          ? `${selectedProduct.title} - ${selectedProduct.condition} at ${selectedProduct.location || 'Campus'} on UniMart.`
+          : 'A trusted multi-university marketplace for students and teachers to buy, sell, and access campus services safely.'
+      );
+    }
+  }, [currentView, selectedProduct]);
 
   // Load product if direct URL access has productId
   useEffect(() => {
@@ -279,14 +343,26 @@ function MainLayout() {
     setIsCreateListingOpen(true);
   };
 
-  const handleStartChatWithSeller = (_product: Product) => {
+  const handleStartChatWithSeller = async (product: Product) => {
     if (!isAuthenticated) {
       handleOpenAuth('login');
       return;
     }
-    setSelectedProduct(null);
-    setCurrentView('messages');
-    window.history.pushState({ view: 'messages' }, '', '/messages');
+    if (user?.id === product.sellerId) {
+      showToast('This is your own listing.', 'info');
+      return;
+    }
+    try {
+      const res = await chatApi.startConversation(product.id);
+      if (res.success && res.data) {
+        setActiveChatConversationId(res.data.id);
+      }
+      setSelectedProduct(null);
+      setCurrentView('messages');
+      window.history.pushState({ view: 'messages' }, '', '/messages');
+    } catch (err: any) {
+      showToast(err.message || 'Could not start conversation with seller.', 'error');
+    }
   };
 
   const handleToggleWishlist = async (productId: string) => {
@@ -317,14 +393,27 @@ function MainLayout() {
     }
   };
 
-  const handleContactServiceProvider = (providerName: string, _serviceTitle: string) => {
+  const handleContactServiceProvider = async (providerName: string, serviceTitle: string, serviceId?: string) => {
     if (!isAuthenticated) {
       handleOpenAuth('login');
       return;
     }
-    showToast(`Opening campus direct chat with provider ${providerName}...`, 'info');
-    setCurrentView('messages');
-    window.history.pushState({ view: 'messages' }, '', '/messages');
+    try {
+      if (serviceId) {
+        const res = await chatApi.startServiceConversation(
+          serviceId,
+          `Hi ${providerName}, I would like to inquire about "${serviceTitle}".`
+        );
+        if (res.success && res.data) {
+          setActiveChatConversationId(res.data.id);
+        }
+      }
+      showToast(`Opening campus direct chat with ${providerName}...`, 'info');
+      setCurrentView('messages');
+      window.history.pushState({ view: 'messages' }, '', '/messages');
+    } catch (err: any) {
+      showToast(err.message || 'Could not start chat with service provider.', 'error');
+    }
   };
 
   return (
@@ -352,6 +441,13 @@ function MainLayout() {
 
         {/* Main Content View */}
         <main ref={mainContentRef} className="flex-1 lg:h-full lg:overflow-y-auto p-3 sm:p-5 lg:p-8 min-w-0 pb-24 lg:pb-8 overscroll-contain">
+          <Suspense
+            fallback={
+              <div className="py-16 flex items-center justify-center">
+                <div className="w-8 h-8 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+              </div>
+            }
+          >
           {currentView === 'home' && (
             <HomeDashboard
               onNavigate={handleNavigate}
@@ -392,6 +488,7 @@ function MainLayout() {
               onRedirectLogin={() => handleOpenAuth('login')}
             >
               <MessagesChatView
+                initialConversationId={activeChatConversationId}
                 onViewProduct={(pid) => {
                   productsApi.getById(pid).then((res) => {
                     if (res.data) handleSelectProduct(res.data);
@@ -462,6 +559,7 @@ function MainLayout() {
               <AdminDashboard />
             </ProtectedRoute>
           )}
+          </Suspense>
         </main>
       </div>
 
@@ -474,63 +572,62 @@ function MainLayout() {
         unreadMessagesCount={unreadMessagesCount}
       />
 
-      {/* Product Details Modal */}
-      {selectedProduct && (
-        <ProductDetailsModal
-          product={selectedProduct}
-          onClose={() => handleSelectProduct(null)}
-          onMakeOffer={(p) => {
-            handleSelectProduct(null);
-            setProductForOffer(p);
-          }}
-          onStartChat={handleStartChatWithSeller}
-          onToggleWishlist={handleToggleWishlist}
-          onOpenReport={(p) => {
-            setProductForReport(p);
-            setIsReportModalOpen(true);
-          }}
-        />
-      )}
+      {/* Modals wrapped in Suspense */}
+      <Suspense fallback={null}>
+        {selectedProduct && (
+          <ProductDetailsModal
+            product={selectedProduct}
+            onClose={() => handleSelectProduct(null)}
+            onMakeOffer={(p) => {
+              handleSelectProduct(null);
+              setProductForOffer(p);
+            }}
+            onStartChat={handleStartChatWithSeller}
+            onToggleWishlist={handleToggleWishlist}
+            onOpenReport={(p) => {
+              setProductForReport(p);
+              setIsReportModalOpen(true);
+            }}
+          />
+        )}
 
-      {/* Make Offer Modal */}
-      {productForOffer && (
-        <MakeOfferModal
-          product={productForOffer}
-          onClose={() => setProductForOffer(null)}
-          onOfferSubmitted={() => {
-            setCurrentView('messages');
-            window.history.pushState({ view: 'messages' }, '', '/messages');
-          }}
-        />
-      )}
+        {productForOffer && (
+          <MakeOfferModal
+            product={productForOffer}
+            onClose={() => setProductForOffer(null)}
+            onOfferSubmitted={() => {
+              setCurrentView('messages');
+              window.history.pushState({ view: 'messages' }, '', '/messages');
+            }}
+          />
+        )}
 
-      {/* Create / Edit Listing Modal */}
-      {isCreateListingOpen && (
-        <CreateListingModal
-          editingProduct={editingProduct}
-          onClose={() => {
-            setIsCreateListingOpen(false);
-            setEditingProduct(null);
-          }}
-          onSuccess={() => {
-            setCurrentView('my-listings');
-            window.history.pushState({ view: 'my-listings' }, '', '/my-listings');
-          }}
-        />
-      )}
+        {isCreateListingOpen && (
+          <CreateListingModal
+            editingProduct={editingProduct}
+            onClose={() => {
+              setIsCreateListingOpen(false);
+              setEditingProduct(null);
+            }}
+            onSuccess={() => {
+              setCurrentView('my-listings');
+              window.history.pushState({ view: 'my-listings' }, '', '/my-listings');
+            }}
+          />
+        )}
 
-      {/* Report A Problem / Flag Listing Modal */}
-      {isReportModalOpen && (
-        <ReportProblemModal
-          targetProduct={productForReport}
-          onClose={() => {
-            setIsReportModalOpen(false);
-            setProductForReport(null);
-          }}
-        />
-      )}
+        {isReportModalOpen && (
+          <ReportProblemModal
+            targetProduct={productForReport}
+            onClose={() => {
+              setIsReportModalOpen(false);
+              setProductForReport(null);
+            }}
+          />
+        )}
+      </Suspense>
 
-      {/* Auth Modal (Login / Register / 6-Digit Email Verification) */}
+      {/* Auth Modal (Login / Register / Reset Password) */}
       <AuthModal
         isOpen={isAuthModalOpen || requiresEmailVerification}
         initialMode={requiresEmailVerification ? 'verify' : authModalMode}
@@ -539,7 +636,9 @@ function MainLayout() {
             dismissEmailVerification();
           }
           setIsAuthModalOpen(false);
-          handleNavigate('home');
+          if (isProtectedRoute(currentView) && !isAuthenticated) {
+            handleNavigate('home');
+          }
         }}
       />
 

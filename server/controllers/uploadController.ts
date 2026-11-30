@@ -15,6 +15,35 @@ const ALLOWED_MIME_TYPES: Record<string, string> = {
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
 
+function detectImageMagicMime(buffer: Buffer): string | null {
+  if (buffer.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // WEBP: RIFF....WEBP
+  if (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
 function getSupabaseStorageClient() {
   const url = process.env.SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -63,7 +92,16 @@ export async function uploadImage(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    const extension = ALLOWED_MIME_TYPES[detectedMime];
+    const actualMime = detectImageMagicMime(buffer);
+    if (!actualMime) {
+      res.status(400).json({
+        success: false,
+        error: 'Invalid or corrupted image file. Only authentic JPG, PNG, and WEBP image data is accepted.',
+      });
+      return;
+    }
+
+    const extension = ALLOWED_MIME_TYPES[actualMime];
     const uniqueId = crypto.randomBytes(16).toString('hex');
     const safeFilename = `img_${Date.now()}_${uniqueId}${extension}`;
 
@@ -76,7 +114,7 @@ export async function uploadImage(req: Request, res: Response): Promise<void> {
       const { error: uploadError } = await supabase.storage
         .from(bucketName)
         .upload(storagePath, buffer, {
-          contentType: detectedMime,
+          contentType: actualMime,
           upsert: false,
         });
 
@@ -96,7 +134,7 @@ export async function uploadImage(req: Request, res: Response): Promise<void> {
         url: publicUrlData.publicUrl,
         filename: safeFilename,
         size: buffer.length,
-        mimeType: detectedMime,
+        mimeType: actualMime,
         storage: 'supabase',
       });
       return;
@@ -114,7 +152,7 @@ export async function uploadImage(req: Request, res: Response): Promise<void> {
       url: `/uploads/${safeFilename}`,
       filename: safeFilename,
       size: buffer.length,
-      mimeType: detectedMime,
+      mimeType: actualMime,
       storage: 'local',
     });
   } catch (err: any) {

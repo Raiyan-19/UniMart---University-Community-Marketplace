@@ -1,12 +1,14 @@
 import { Request, Response } from 'express';
+import crypto from 'node:crypto';
 import { db } from '../db/store';
 import { IProductDocument, IServiceDocument, IGuideDocument, IGraduationSaleDocument } from '../db/schema';
 import { Product, ProductCondition } from '../../src/types';
 
 async function formatProductsBatch(docs: IProductDocument[], currentUserId?: string): Promise<Product[]> {
   if (docs.length === 0) return [];
+  const sellerIds = docs.map((d) => d.sellerId);
   const [users, universities, departments, wishlistIds] = await Promise.all([
-    db.getAllUsers(),
+    db.findUsersPublicByIds(sellerIds),
     db.getAllUniversities(),
     db.getAllDepartments(),
     currentUserId ? db.getUserWishlist(currentUserId) : Promise.resolve<string[]>([]),
@@ -29,7 +31,6 @@ async function formatProductsBatch(docs: IProductDocument[], currentUserId?: str
       sellerAvatar: seller?.avatar,
       sellerRole: seller?.role,
       sellerIsVerified: seller?.isVerified,
-      sellerPhone: seller?.phone,
       universityId: doc.universityId,
       universityShortName: univ?.shortName || 'BAUST',
       departmentId: doc.departmentId,
@@ -72,72 +73,46 @@ export async function getProducts(req: Request, res: Response): Promise<void> {
       sellerType,
       status,
       sort,
+      limit,
+      offset,
     } = req.query;
 
     const currentUserId = req.user?._id;
-    let list = await db.getAllProducts();
 
-    if (status && status !== 'all') {
-      list = list.filter((p) => p.status === status);
-    } else if (!status) {
-      list = list.filter((p) => p.status === 'active');
+    // Public feed may only view active or sold items (never suspended or inactive)
+    const allowedPublicStatuses = ['active', 'sold'];
+    let statuses = ['active'];
+    if (typeof status === 'string' && allowedPublicStatuses.includes(status)) {
+      statuses = [status];
+    } else if (status === 'all') {
+      statuses = allowedPublicStatuses;
     }
 
-    if (search) {
-      const q = (search as string).toLowerCase().trim();
-      list = list.filter(
-        (p) =>
-          p.title.toLowerCase().includes(q) ||
-          p.description.toLowerCase().includes(q) ||
-          p.category.toLowerCase().includes(q)
-      );
-    }
+    const parsedMin = minPrice ? parseFloat(minPrice as string) : undefined;
+    const parsedMax = maxPrice ? parseFloat(maxPrice as string) : undefined;
+    const parsedLimit = limit ? parseInt(limit as string, 10) : undefined;
+    const parsedOffset = offset ? parseInt(offset as string, 10) : undefined;
 
-    if (category && category !== 'all' && category !== 'All') {
-      list = list.filter((p) => p.category.toLowerCase() === (category as string).toLowerCase());
-    }
+    const { items, total } = await db.queryProducts({
+      statuses,
+      search: typeof search === 'string' ? search : undefined,
+      category: typeof category === 'string' ? category : undefined,
+      universityId: typeof universityId === 'string' ? universityId : undefined,
+      departmentId: typeof departmentId === 'string' ? departmentId : undefined,
+      condition: typeof condition === 'string' ? condition : undefined,
+      sellerType: typeof sellerType === 'string' ? sellerType : undefined,
+      minPrice: parsedMin !== undefined && !isNaN(parsedMin) ? parsedMin : undefined,
+      maxPrice: parsedMax !== undefined && !isNaN(parsedMax) ? parsedMax : undefined,
+      sort: typeof sort === 'string' ? sort : undefined,
+      limit: parsedLimit !== undefined && !isNaN(parsedLimit) ? parsedLimit : undefined,
+      offset: parsedOffset !== undefined && !isNaN(parsedOffset) ? parsedOffset : undefined,
+    });
 
-    if (universityId && universityId !== 'all') {
-      list = list.filter((p) => p.universityId === universityId);
-    }
-
-    if (departmentId && departmentId !== 'all') {
-      list = list.filter((p) => p.departmentId === departmentId);
-    }
-
-    if (condition && condition !== 'all') {
-      list = list.filter((p) => p.condition === condition);
-    }
-
-    if (sellerType && sellerType !== 'all') {
-      list = list.filter((p) => p.sellerType === sellerType);
-    }
-
-    if (minPrice) {
-      const min = parseFloat(minPrice as string);
-      if (!isNaN(min)) list = list.filter((p) => p.price >= min);
-    }
-
-    if (maxPrice) {
-      const max = parseFloat(maxPrice as string);
-      if (!isNaN(max)) list = list.filter((p) => p.price <= max);
-    }
-
-    if (sort === 'price_asc') {
-      list.sort((a, b) => a.price - b.price);
-    } else if (sort === 'price_desc') {
-      list.sort((a, b) => b.price - a.price);
-    } else if (sort === 'popular') {
-      list.sort((a, b) => b.views - a.views);
-    } else {
-      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    }
-
-    const formatted = await formatProductsBatch(list, currentUserId);
+    const formatted = await formatProductsBatch(items, currentUserId);
     res.json({
       success: true,
       data: formatted,
-      total: formatted.length,
+      total,
     });
   } catch (error) {
     res.status(500).json({ success: false, error: 'Failed to fetch products.' });
@@ -153,18 +128,14 @@ export async function getProductById(req: Request, res: Response): Promise<void>
       return;
     }
 
-    await db.incrementProductViews(id);
+    const [, similarDocs] = await Promise.all([
+      db.incrementProductViews(id),
+      db.findSimilarProducts(id, doc.category, doc.universityId),
+    ]);
     const updatedDoc = { ...doc, views: (doc.views || 0) + 1 };
 
-    const allProducts = await db.getAllProducts();
-    const similarDocs = allProducts
-      .filter((p) => p._id !== id && p.status === 'active' && (p.category === doc.category || p.universityId === doc.universityId))
-      .slice(0, 5);
-
-    const [formatted, similar] = await Promise.all([
-      formatProduct(updatedDoc, req.user?._id),
-      formatProductsBatch(similarDocs, req.user?._id),
-    ]);
+    const formattedAll = await formatProductsBatch([updatedDoc, ...similarDocs], req.user?._id);
+    const [formatted, ...similar] = formattedAll;
 
     res.json({
       success: true,
@@ -202,9 +173,28 @@ export async function createProduct(req: Request, res: Response): Promise<void> 
       return;
     }
 
+    const parsedPrice = Number(price);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      res.status(400).json({ success: false, error: 'Price must be a valid non-negative number.' });
+      return;
+    }
+
+    const parsedOriginalPrice =
+      originalPrice !== undefined && originalPrice !== '' && originalPrice !== null
+        ? Number(originalPrice)
+        : undefined;
+    if (parsedOriginalPrice !== undefined && (!Number.isFinite(parsedOriginalPrice) || parsedOriginalPrice < 0)) {
+      res.status(400).json({ success: false, error: 'Original price must be a valid non-negative number.' });
+      return;
+    }
+
     const defaultImages = [
       'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?auto=format&fit=crop&w=800&q=80',
     ];
+
+    const safeImages = Array.isArray(images)
+      ? images.filter((img): img is string => typeof img === 'string' && (img.startsWith('/uploads/') || img.startsWith('https://') || img.startsWith('http://')))
+      : [];
 
     const newProd: IProductDocument = {
       _id: `prod-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -214,11 +204,11 @@ export async function createProduct(req: Request, res: Response): Promise<void> 
       title: title.trim(),
       description: description.trim(),
       category: category.trim(),
-      price: Math.max(0, parseFloat(price)),
-      originalPrice: originalPrice ? parseFloat(originalPrice) : undefined,
+      price: parsedPrice,
+      originalPrice: parsedOriginalPrice,
       condition: (condition as ProductCondition) || 'Good Condition',
       location: location || `${req.user.universityId} Campus`,
-      images: Array.isArray(images) && images.length > 0 ? images : defaultImages,
+      images: safeImages.length > 0 ? safeImages : defaultImages,
       features: Array.isArray(features) ? features : [],
       status: 'active',
       views: 0,
@@ -231,7 +221,7 @@ export async function createProduct(req: Request, res: Response): Promise<void> 
     const created = await db.createProduct(newProd);
 
     await db.createNotification({
-      _id: `notif-${Date.now()}`,
+      _id: `notif-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       userId: req.user._id,
       type: 'listing_approved',
       title: 'Listing Published! 🚀',
@@ -265,6 +255,11 @@ export async function updateProduct(req: Request, res: Response): Promise<void> 
       return;
     }
 
+    if (doc.status === 'suspended' && req.user?.role !== 'admin') {
+      res.status(403).json({ success: false, error: 'This listing is suspended by an administrator and cannot be modified.' });
+      return;
+    }
+
     const {
       title,
       description,
@@ -278,17 +273,54 @@ export async function updateProduct(req: Request, res: Response): Promise<void> 
       status,
     } = req.body;
 
+    let parsedPrice: number | undefined;
+    if (price !== undefined) {
+      parsedPrice = Number(price);
+      if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        res.status(400).json({ success: false, error: 'Price must be a valid non-negative number.' });
+        return;
+      }
+    }
+
+    let parsedOriginalPrice: number | undefined;
+    if (originalPrice !== undefined && originalPrice !== null && originalPrice !== '') {
+      parsedOriginalPrice = Number(originalPrice);
+      if (!Number.isFinite(parsedOriginalPrice) || parsedOriginalPrice < 0) {
+        res.status(400).json({ success: false, error: 'Original price must be a valid non-negative number.' });
+        return;
+      }
+    }
+
+    const allowedSellerStatuses = ['active', 'sold', 'inactive'];
+    let safeStatus: Product['status'] | undefined;
+    if (status !== undefined) {
+      if (req.user?.role === 'admin') {
+        if (['active', 'sold', 'inactive', 'suspended'].includes(status)) {
+          safeStatus = status;
+        }
+      } else if (allowedSellerStatuses.includes(status)) {
+        safeStatus = status;
+      } else {
+        res.status(400).json({ success: false, error: 'Invalid listing status transition.' });
+        return;
+      }
+    }
+
+    const safeImages = Array.isArray(images)
+      ? images.filter((img): img is string => typeof img === 'string' && (img.startsWith('/uploads/') || img.startsWith('https://') || img.startsWith('http://')))
+      : undefined;
+
     const updated = await db.updateProduct(id, {
       ...(title ? { title: title.trim() } : {}),
       ...(description ? { description: description.trim() } : {}),
       ...(category ? { category } : {}),
-      ...(price !== undefined ? { price: parseFloat(price) } : {}),
-      ...(originalPrice !== undefined ? { originalPrice: parseFloat(originalPrice) } : {}),
+      ...(parsedPrice !== undefined ? { price: parsedPrice } : {}),
+      ...(parsedOriginalPrice !== undefined ? { originalPrice: parsedOriginalPrice } : {}),
       ...(condition ? { condition } : {}),
       ...(location ? { location } : {}),
-      ...(images ? { images } : {}),
+      ...(safeImages && safeImages.length > 0 ? { images: safeImages } : {}),
       ...(features ? { features } : {}),
-      ...(status ? { status } : {}),
+      ...(safeStatus ? { status: safeStatus } : {}),
     });
 
     res.json({
@@ -461,11 +493,8 @@ export async function getUserWishlist(req: Request, res: Response): Promise<void
       return;
     }
 
-    const [savedIds, allProducts] = await Promise.all([
-      db.getUserWishlist(req.user._id),
-      db.getAllProducts(),
-    ]);
-    const savedDocs = allProducts.filter((p) => savedIds.includes(p._id));
+    const savedIds = await db.getUserWishlist(req.user._id);
+    const savedDocs = await db.findProductsByIds(savedIds);
     const products = await formatProductsBatch(savedDocs, req.user._id);
 
     res.json({ success: true, data: products, total: products.length });
@@ -482,7 +511,7 @@ export async function getMyListings(req: Request, res: Response): Promise<void> 
       return;
     }
 
-    const userDocs = (await db.getAllProducts()).filter((p) => p.sellerId === req.user!._id);
+    const userDocs = await db.findProductsBySeller(req.user._id);
     const allUserProducts = await formatProductsBatch(userDocs, req.user._id);
 
     const totalViews = allUserProducts.reduce((acc, curr) => acc + (curr.views || 0), 0);
@@ -522,16 +551,12 @@ export async function getMyListings(req: Request, res: Response): Promise<void> 
 export async function getCampusServices(req: Request, res: Response): Promise<void> {
   try {
     const { universityId, category } = req.query;
-    const [allServices, allUsers] = await Promise.all([db.getAllServices(), db.getAllUsers()]);
-    const userMap = new Map(allUsers.map((u) => [u._id, u]));
-
-    let list = allServices;
-    if (universityId && universityId !== 'all') {
-      list = list.filter((s) => s.universityId === universityId);
-    }
-    if (category && category !== 'all' && category !== 'All') {
-      list = list.filter((s) => s.category.toLowerCase() === (category as string).toLowerCase());
-    }
+    const list = await db.getAllServices({
+      universityId: typeof universityId === 'string' ? universityId : undefined,
+      category: typeof category === 'string' ? category : undefined,
+    });
+    const providers = await db.findUsersPublicByIds(list.map((s) => s.providerId));
+    const userMap = new Map(providers.map((u) => [u._id, u]));
 
     const formatted = list.map((s) => {
       const provider = userMap.get(s.providerId);
@@ -655,21 +680,19 @@ export async function deleteServiceCategory(req: Request, res: Response): Promis
 export async function getGraduationSales(req: Request, res: Response): Promise<void> {
   try {
     const { universityId } = req.query;
-    const [allSales, allUsers, allUnivs, allProds] = await Promise.all([
-      db.getAllGraduationSales(),
-      db.getAllUsers(),
+    const list = await db.getAllGraduationSales(typeof universityId === 'string' ? universityId : undefined);
+    const featuredIds = list.flatMap((gs) => gs.featuredProductIds || []);
+    const studentIds = list.map((gs) => gs.studentId);
+
+    const [students, allUnivs, featuredDocs] = await Promise.all([
+      db.findUsersPublicByIds(studentIds),
       db.getAllUniversities(),
-      db.getAllProducts(),
+      db.findProductsByIds(featuredIds),
     ]);
 
-    let list = allSales;
-    if (universityId && universityId !== 'all') {
-      list = list.filter((gs) => gs.universityId === universityId);
-    }
-
-    const userMap = new Map(allUsers.map((u) => [u._id, u]));
+    const userMap = new Map(students.map((u) => [u._id, u]));
     const univMap = new Map(allUnivs.map((u) => [u._id, u]));
-    const formattedAllProds = await formatProductsBatch(allProds);
+    const formattedAllProds = await formatProductsBatch(featuredDocs);
     const prodMap = new Map(formattedAllProds.map((p) => [p.id, p]));
 
     const formatted = list.map((gs) => {

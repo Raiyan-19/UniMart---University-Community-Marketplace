@@ -15,13 +15,14 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 
 interface MessagesChatViewProps {
-  initialProductId?: string;
+  initialConversationId?: string | null;
   onViewProduct?: (productId: string) => void;
   onOpenMakeOffer?: (product: Product) => void;
   onUnreadMessagesChange?: (count: number) => void;
 }
 
 export const MessagesChatView: React.FC<MessagesChatViewProps> = ({
+  initialConversationId,
   onViewProduct,
   onOpenMakeOffer,
   onUnreadMessagesChange,
@@ -87,9 +88,21 @@ export const MessagesChatView: React.FC<MessagesChatViewProps> = ({
       return;
     }
     fetchConversations();
-    const convInterval = setInterval(fetchConversations, 5000);
+    const convInterval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchConversations();
+      }
+    }, 8000);
     return () => clearInterval(convInterval);
   }, [user?.id]);
+
+  useEffect(() => {
+    if (initialConversationId && user) {
+      setActiveConversationId(initialConversationId);
+      setMobileView('chat');
+      fetchConversations();
+    }
+  }, [initialConversationId, user?.id]);
 
   // Fetch messages when active conversation changes
   useEffect(() => {
@@ -146,7 +159,11 @@ export const MessagesChatView: React.FC<MessagesChatViewProps> = ({
     };
 
     fetchMessages();
-    const interval = setInterval(fetchMessages, 3500); // Poll for real-time messages & read receipts
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchMessages();
+      }
+    }, 4000); // Poll for real-time messages & read receipts while tab is visible
     return () => clearInterval(interval);
   }, [activeConversationId]);
 
@@ -154,7 +171,7 @@ export const MessagesChatView: React.FC<MessagesChatViewProps> = ({
   const activeConv = conversations.find((c) => c.id === activeConversationId);
 
   useEffect(() => {
-    if (!activeConv?.productId) {
+    if (!activeConv?.productId || activeConv.productId.startsWith('service:')) {
       setActiveProduct(null);
       return;
     }

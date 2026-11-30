@@ -25,8 +25,21 @@ export function hashPassword(password: string, salt?: string): { hash: string; s
 }
 
 export function verifyPassword(password: string, hash: string, salt: string): boolean {
-  const result = crypto.scryptSync(password, salt, 64).toString('hex');
-  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(result, 'hex'));
+  if (!password || !hash || !salt) return false;
+  try {
+    const result = crypto.scryptSync(password, salt, 64);
+    const stored = Buffer.from(hash, 'hex');
+    if (stored.length === 0 || stored.length !== result.length) {
+      return false;
+    }
+    return crypto.timingSafeEqual(stored, result);
+  } catch {
+    return false;
+  }
+}
+
+export function hashSecretToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
 }
 
 export function generateToken(): string {
@@ -276,15 +289,47 @@ function toAuditLogDoc(l: any): IAuditLogDocument {
 }
 
 class DatabaseStore {
+  private metaCache: {
+    universities?: { data: IUniversityDocument[]; expiresAt: number };
+    departments?: { data: IDepartmentDocument[]; expiresAt: number };
+    serviceCategories?: { data: string[]; expiresAt: number };
+    guides?: { data: IGuideDocument[]; expiresAt: number };
+  } = {};
+
+  private readonly META_TTL_MS = 60_000;
+
   // Users
   public async findUserById(id: string): Promise<IUserDocument | undefined> {
     const u = await prisma.user.findUnique({ where: { id } });
     return u ? toUserDoc(u) : undefined;
   }
 
+  public async findUsersPublicByIds(
+    ids: string[]
+  ): Promise<Array<{ _id: string; name: string; avatar: string; role: IUserDocument['role']; isVerified: boolean }>> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return [];
+    const list = await prisma.user.findMany({
+      where: { id: { in: uniqueIds } },
+      select: { id: true, name: true, avatar: true, role: true, isVerified: true },
+    });
+    return list.map((u) => ({
+      _id: u.id,
+      name: u.name,
+      avatar: u.avatar,
+      role: u.role as IUserDocument['role'],
+      isVerified: u.isVerified,
+    }));
+  }
+
   public async findUserByEmail(email: string): Promise<IUserDocument | undefined> {
     const clean = email.trim().toLowerCase();
     const u = await prisma.user.findUnique({ where: { email: clean } });
+    return u ? toUserDoc(u) : undefined;
+  }
+
+  public async findUserByResetToken(tokenHash: string): Promise<IUserDocument | undefined> {
+    const u = await prisma.user.findFirst({ where: { resetPasswordToken: tokenHash } });
     return u ? toUserDoc(u) : undefined;
   }
 
@@ -352,13 +397,19 @@ class DatabaseStore {
     }
   }
 
-  // Universities & Departments
+  // Universities & Departments (with short TTL cache)
   public async getAllUniversities(): Promise<IUniversityDocument[]> {
+    const cached = this.metaCache.universities;
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
     const list = await prisma.university.findMany({
       include: { departments: { select: { id: true } } },
       orderBy: { createdAt: 'asc' },
     });
-    return list.map(toUniversityDoc);
+    const mapped = list.map(toUniversityDoc);
+    this.metaCache.universities = { data: mapped, expiresAt: Date.now() + this.META_TTL_MS };
+    return mapped;
   }
 
   public async findUniversityById(id: string): Promise<IUniversityDocument | undefined> {
@@ -381,6 +432,7 @@ class DatabaseStore {
       },
       include: { departments: { select: { id: true } } },
     });
+    delete this.metaCache.universities;
     return toUniversityDoc(created);
   }
 
@@ -396,6 +448,7 @@ class DatabaseStore {
         data,
         include: { departments: { select: { id: true } } },
       });
+      delete this.metaCache.universities;
       return toUniversityDoc(updated);
     } catch {
       return undefined;
@@ -405,6 +458,8 @@ class DatabaseStore {
   public async deleteUniversity(id: string): Promise<boolean> {
     try {
       await prisma.university.delete({ where: { id } });
+      delete this.metaCache.universities;
+      delete this.metaCache.departments;
       return true;
     } catch {
       return false;
@@ -412,16 +467,19 @@ class DatabaseStore {
   }
 
   public async getAllDepartments(): Promise<IDepartmentDocument[]> {
+    const cached = this.metaCache.departments;
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
     const list = await prisma.department.findMany({ orderBy: { code: 'asc' } });
-    return list.map(toDepartmentDoc);
+    const mapped = list.map(toDepartmentDoc);
+    this.metaCache.departments = { data: mapped, expiresAt: Date.now() + this.META_TTL_MS };
+    return mapped;
   }
 
   public async getDepartmentsByUniversity(universityId: string): Promise<IDepartmentDocument[]> {
-    const list = await prisma.department.findMany({
-      where: { universityId },
-      orderBy: { code: 'asc' },
-    });
-    return list.map(toDepartmentDoc);
+    const all = await this.getAllDepartments();
+    return all.filter((d) => d.universityId === universityId);
   }
 
   public async findDepartmentById(id: string): Promise<IDepartmentDocument | undefined> {
@@ -438,6 +496,8 @@ class DatabaseStore {
         universityId: dept.universityId,
       },
     });
+    delete this.metaCache.departments;
+    delete this.metaCache.universities;
     return toDepartmentDoc(created);
   }
 
@@ -448,6 +508,7 @@ class DatabaseStore {
       delete data.createdAt;
       delete data.updatedAt;
       const updated = await prisma.department.update({ where: { id }, data });
+      delete this.metaCache.departments;
       return toDepartmentDoc(updated);
     } catch {
       return undefined;
@@ -457,6 +518,8 @@ class DatabaseStore {
   public async deleteDepartment(id: string): Promise<boolean> {
     try {
       await prisma.department.delete({ where: { id } });
+      delete this.metaCache.departments;
+      delete this.metaCache.universities;
       return true;
     } catch {
       return false;
@@ -467,6 +530,129 @@ class DatabaseStore {
   public async getAllProducts(): Promise<IProductDocument[]> {
     const list = await prisma.product.findMany({ orderBy: { createdAt: 'desc' } });
     return list.map(toProductDoc);
+  }
+
+  public async queryProducts(filters: {
+    statuses?: string[];
+    search?: string;
+    category?: string;
+    universityId?: string;
+    departmentId?: string;
+    condition?: string;
+    sellerType?: string;
+    minPrice?: number;
+    maxPrice?: number;
+    sort?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: IProductDocument[]; total: number }> {
+    const where: any = {};
+    if (filters.statuses && filters.statuses.length > 0) {
+      where.status = filters.statuses.length === 1 ? filters.statuses[0] : { in: filters.statuses };
+    }
+    if (filters.universityId && filters.universityId !== 'all') {
+      where.universityId = filters.universityId;
+    }
+    if (filters.departmentId && filters.departmentId !== 'all') {
+      where.departmentId = filters.departmentId;
+    }
+    if (filters.condition && filters.condition !== 'all') {
+      where.condition = filters.condition;
+    }
+    if (filters.sellerType && filters.sellerType !== 'all') {
+      where.sellerType = filters.sellerType;
+    }
+    if (filters.category && filters.category !== 'all' && filters.category !== 'All') {
+      where.category = { equals: filters.category, mode: 'insensitive' };
+    }
+    if (filters.minPrice !== undefined || filters.maxPrice !== undefined) {
+      where.price = {};
+      if (filters.minPrice !== undefined) where.price.gte = filters.minPrice;
+      if (filters.maxPrice !== undefined) where.price.lte = filters.maxPrice;
+    }
+    if (filters.search && filters.search.trim()) {
+      const q = filters.search.trim();
+      where.OR = [
+        { title: { contains: q, mode: 'insensitive' } },
+        { description: { contains: q, mode: 'insensitive' } },
+        { category: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+
+    let orderBy: any = { createdAt: 'desc' };
+    if (filters.sort === 'price_asc') orderBy = { price: 'asc' };
+    else if (filters.sort === 'price_desc') orderBy = { price: 'desc' };
+    else if (filters.sort === 'popular') orderBy = { views: 'desc' };
+
+    const take = filters.limit && filters.limit > 0 ? Math.min(filters.limit, 200) : undefined;
+    const skip = filters.offset !== undefined && filters.offset >= 0 ? filters.offset : undefined;
+
+    if (take !== undefined) {
+      const [rows, total] = await Promise.all([
+        prisma.product.findMany({ where, orderBy, take, ...(skip !== undefined ? { skip } : {}) }),
+        prisma.product.count({ where }),
+      ]);
+      return { items: rows.map(toProductDoc), total };
+    }
+
+    const rows = await prisma.product.findMany({ where, orderBy });
+    return { items: rows.map(toProductDoc), total: rows.length };
+  }
+
+  public async findProductsByIds(ids: string[]): Promise<IProductDocument[]> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return [];
+    const list = await prisma.product.findMany({
+      where: { id: { in: uniqueIds } },
+      orderBy: { createdAt: 'desc' },
+    });
+    return list.map(toProductDoc);
+  }
+
+  public async findProductsBySeller(sellerId: string): Promise<IProductDocument[]> {
+    const list = await prisma.product.findMany({
+      where: { sellerId },
+      orderBy: { createdAt: 'desc' },
+    });
+    return list.map(toProductDoc);
+  }
+
+  public async findSimilarProducts(excludeId: string, category: string, universityId: string): Promise<IProductDocument[]> {
+    const list = await prisma.product.findMany({
+      where: {
+        id: { not: excludeId },
+        status: 'active',
+        OR: [{ category }, { universityId }],
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+    });
+    return list.map(toProductDoc);
+  }
+
+  public async getDashboardSummaryCounts(userId: string): Promise<{ myListings: number; savedItems: number; messages: number }> {
+    const [myListings, savedItems, convs] = await Promise.all([
+      prisma.product.count({ where: { sellerId: userId } }),
+      prisma.wishlist.count({ where: { userId } }),
+      prisma.conversation.findMany({
+        where: { participantIds: { has: userId } },
+        select: { id: true, productId: true, participantIds: true },
+      }),
+    ]);
+
+    const seen = new Set<string>();
+    let messages = 0;
+    for (const c of convs) {
+      if (c.id.startsWith('conv-test-') || c.id.startsWith('conv-sec-test-')) continue;
+      const otherId = c.participantIds.find((id) => id !== userId) || '';
+      const key = `${c.productId}_${otherId}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        messages += 1;
+      }
+    }
+
+    return { myListings, savedItems, messages };
   }
 
   public async findProductById(id: string): Promise<IProductDocument | undefined> {
@@ -594,6 +780,11 @@ class DatabaseStore {
     return list.map(toOfferDoc);
   }
 
+  public async findOfferById(id: string): Promise<IOfferDocument | undefined> {
+    const o = await prisma.offer.findUnique({ where: { id } });
+    return o ? toOfferDoc(o) : undefined;
+  }
+
   public async createOffer(offer: IOfferDocument): Promise<IOfferDocument> {
     const created = await prisma.$transaction(async (tx) => {
       const row = await tx.offer.create({
@@ -627,15 +818,18 @@ class DatabaseStore {
 
   public async updateOfferStatus(offerId: string, status: IOfferDocument['status']): Promise<IOfferDocument | undefined> {
     const existing = await prisma.offer.findUnique({ where: { id: offerId } });
-    if (!existing) return undefined;
+    if (!existing || existing.status !== 'PENDING') return undefined;
 
     const updated = await prisma.$transaction(async (tx) => {
+      const prod = await tx.product.findUnique({ where: { id: existing.productId } });
+      if (status === 'ACCEPTED' && prod?.status === 'sold') {
+        throw new Error('PRODUCT_ALREADY_SOLD');
+      }
+
       const row = await tx.offer.update({
         where: { id: offerId },
         data: { status },
       });
-
-      const prod = await tx.product.findUnique({ where: { id: row.productId } });
 
       if (status === 'ACCEPTED') {
         if (prod) {
@@ -645,7 +839,7 @@ class DatabaseStore {
           where: { offerId: row.id },
           update: { agreedPrice: row.amount, status: 'COMPLETED' },
           create: {
-            id: `trans-${Date.now()}`,
+            id: `trans-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
             offerId: row.id,
             productId: row.productId,
             buyerId: row.buyerId,
@@ -656,7 +850,7 @@ class DatabaseStore {
         });
         await tx.notification.create({
           data: {
-            id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            id: `notif-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
             userId: row.buyerId,
             type: 'offer',
             title: 'Offer Accepted! 🎉',
@@ -667,7 +861,7 @@ class DatabaseStore {
       } else if (status === 'REJECTED') {
         await tx.notification.create({
           data: {
-            id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            id: `notif-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
             userId: row.buyerId,
             type: 'offer',
             title: 'Offer Declined',
@@ -686,6 +880,19 @@ class DatabaseStore {
   public async getTransactions(): Promise<ITransactionDocument[]> {
     const list = await prisma.transaction.findMany({ orderBy: { completedAt: 'desc' } });
     return list.map(toTransactionDoc);
+  }
+
+  public async hasCompletedTransactionBetween(userA: string, userB: string): Promise<boolean> {
+    const count = await prisma.transaction.count({
+      where: {
+        status: 'COMPLETED',
+        OR: [
+          { buyerId: userA, sellerId: userB },
+          { buyerId: userB, sellerId: userA },
+        ],
+      },
+    });
+    return count > 0;
   }
 
   // Reviews
@@ -874,17 +1081,34 @@ class DatabaseStore {
   }
 
   // Services
-  public async getAllServices(): Promise<IServiceDocument[]> {
-    const list = await prisma.campusService.findMany({ orderBy: { createdAt: 'desc' } });
+  public async getAllServices(filters?: { universityId?: string; category?: string }): Promise<IServiceDocument[]> {
+    const where: any = {};
+    if (filters?.universityId && filters.universityId !== 'all') {
+      where.universityId = filters.universityId;
+    }
+    if (filters?.category && filters.category !== 'all' && filters.category !== 'All') {
+      where.category = { equals: filters.category, mode: 'insensitive' };
+    }
+    const list = await prisma.campusService.findMany({ where, orderBy: { createdAt: 'desc' } });
     return list.map(toServiceDoc);
   }
 
+  public async findServiceById(id: string): Promise<IServiceDocument | undefined> {
+    const s = await prisma.campusService.findUnique({ where: { id } });
+    return s ? toServiceDoc(s) : undefined;
+  }
+
   public async getServiceCategories(): Promise<string[]> {
-    const list = await prisma.serviceCategory.findMany({ orderBy: { createdAt: 'asc' } });
-    if (list.length === 0) {
-      return ['PC & Software', 'Academic Help', 'Design & Creative', 'Tutoring'];
+    const cached = this.metaCache.serviceCategories;
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
     }
-    return list.map((c) => c.name);
+    const list = await prisma.serviceCategory.findMany({ orderBy: { createdAt: 'asc' } });
+    const data = list.length === 0
+      ? ['PC & Software', 'Academic Help', 'Design & Creative', 'Tutoring']
+      : list.map((c) => c.name);
+    this.metaCache.serviceCategories = { data, expiresAt: Date.now() + this.META_TTL_MS };
+    return data;
   }
 
   public async addServiceCategory(category: string): Promise<string[]> {
@@ -897,6 +1121,7 @@ class DatabaseStore {
         await prisma.serviceCategory.create({ data: { name: clean } });
       }
     }
+    delete this.metaCache.serviceCategories;
     return this.getServiceCategories();
   }
 
@@ -905,6 +1130,7 @@ class DatabaseStore {
     await prisma.serviceCategory.deleteMany({
       where: { name: { equals: clean, mode: 'insensitive' } },
     });
+    delete this.metaCache.serviceCategories;
     return this.getServiceCategories();
   }
 
@@ -928,8 +1154,12 @@ class DatabaseStore {
   }
 
   // Graduation Sales
-  public async getAllGraduationSales(): Promise<IGraduationSaleDocument[]> {
-    const list = await prisma.graduationSale.findMany({ orderBy: { createdAt: 'desc' } });
+  public async getAllGraduationSales(universityId?: string): Promise<IGraduationSaleDocument[]> {
+    const where: any = {};
+    if (universityId && universityId !== 'all') {
+      where.universityId = universityId;
+    }
+    const list = await prisma.graduationSale.findMany({ where, orderBy: { createdAt: 'desc' } });
     return list.map(toGraduationSaleDoc);
   }
 
@@ -978,10 +1208,16 @@ class DatabaseStore {
     }
   }
 
-  // Guides Management
+  // Guides Management (with short TTL cache)
   public async getAllGuides(): Promise<IGuideDocument[]> {
+    const cached = this.metaCache.guides;
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
     const list = await prisma.guide.findMany({ orderBy: { order: 'asc' } });
-    return list.map(toGuideDoc);
+    const mapped = list.map(toGuideDoc);
+    this.metaCache.guides = { data: mapped, expiresAt: Date.now() + this.META_TTL_MS };
+    return mapped;
   }
 
   public async createGuide(guide: IGuideDocument): Promise<IGuideDocument> {
@@ -995,6 +1231,7 @@ class DatabaseStore {
         order: guide.order || 0,
       },
     });
+    delete this.metaCache.guides;
     return toGuideDoc(created);
   }
 
@@ -1004,6 +1241,7 @@ class DatabaseStore {
       delete data._id;
       delete data.updatedAt;
       const updated = await prisma.guide.update({ where: { id }, data });
+      delete this.metaCache.guides;
       return toGuideDoc(updated);
     } catch {
       return undefined;
@@ -1013,6 +1251,7 @@ class DatabaseStore {
   public async deleteGuide(id: string): Promise<boolean> {
     try {
       await prisma.guide.delete({ where: { id } });
+      delete this.metaCache.guides;
       return true;
     } catch {
       return false;

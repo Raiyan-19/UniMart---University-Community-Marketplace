@@ -1,5 +1,6 @@
-import express, { Request, Response } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import dotenv from 'dotenv';
 import authRoutes from './server/routes/authRoutes';
 import universityRoutes from './server/routes/universityRoutes';
@@ -24,13 +25,114 @@ const isProduction = process.env.NODE_ENV === 'production';
 // Trust reverse proxy headers (Render / Railway / Cloudflare HTTPS)
 app.set('trust proxy', 1);
 
+// Standard HTTP security headers
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (isProduction) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+
+// Gzip compression for API JSON and text/JS/CSS responses
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const acceptEncoding = req.headers['accept-encoding'] || '';
+  if (req.method === 'HEAD' || !acceptEncoding.includes('gzip')) {
+    next();
+    return;
+  }
+
+  const origWrite = res.write.bind(res);
+  const origEnd = res.end.bind(res);
+  let gzipStream: zlib.Gzip | null = null;
+  let decided = false;
+
+  const initCompression = () => {
+    if (decided) return;
+    decided = true;
+    if (res.statusCode === 204 || res.statusCode === 304 || res.getHeader('Content-Encoding')) {
+      return;
+    }
+    const contentType = String(res.getHeader('Content-Type') || '');
+    if (!/^(application\/json|application\/javascript|text\/|image\/svg\+xml)/i.test(contentType)) {
+      return;
+    }
+    res.removeHeader('Content-Length');
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Vary', 'Accept-Encoding');
+    gzipStream = zlib.createGzip({ level: 6 });
+    gzipStream.on('data', (chunk: Buffer) => {
+      origWrite(chunk);
+    });
+    gzipStream.on('end', () => {
+      origEnd();
+    });
+  };
+
+  (res as any).write = (chunk: any, encoding?: any, cb?: any) => {
+    initCompression();
+    if (gzipStream) {
+      return gzipStream.write(chunk, encoding, cb);
+    }
+    return origWrite(chunk, encoding, cb);
+  };
+
+  (res as any).end = (chunk?: any, encoding?: any, cb?: any) => {
+    initCompression();
+    if (gzipStream) {
+      if (chunk !== undefined) {
+        gzipStream.end(chunk, encoding, cb);
+      } else {
+        gzipStream.end(cb);
+      }
+      return res;
+    }
+    return origEnd(chunk, encoding, cb);
+  };
+
+  next();
+});
+
+// Lightweight fixed-window in-memory rate limiter for abuse-sensitive endpoints
+function createRateLimiter(maxRequests: number, windowMs: number, message: string) {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const now = Date.now();
+    const key = `${req.ip || 'unknown'}:${req.baseUrl}${req.path}`;
+    const entry = hits.get(key);
+    if (!entry || now > entry.resetAt) {
+      if (hits.size > 5000) {
+        for (const [k, v] of hits.entries()) {
+          if (now > v.resetAt) hits.delete(k);
+        }
+      }
+      hits.set(key, { count: 1, resetAt: now + windowMs });
+      next();
+      return;
+    }
+    entry.count += 1;
+    if (entry.count > maxRequests) {
+      res.status(429).json({ success: false, error: message });
+      return;
+    }
+    next();
+  };
+}
+
+const authLimiter = createRateLimiter(30, 15 * 60 * 1000, 'Too many authentication attempts. Please try again later.');
+const writeLimiter = createRateLimiter(40, 15 * 60 * 1000, 'Rate limit exceeded. Please wait a few minutes.');
+
 // Body parsers
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Static uploads directory serving (dev fallback when Supabase Storage is not configured)
+// Static uploads and campus assets caching
 const uploadsPath = path.resolve(process.cwd(), 'public', 'uploads');
-app.use('/uploads', express.static(uploadsPath));
+app.use('/uploads', express.static(uploadsPath, { maxAge: '7d' }));
+app.use('/assets/campus', express.static(path.resolve(process.cwd(), 'public', 'assets', 'campus'), { maxAge: '7d' }));
 
 // Health check endpoint (used by Render & uptime monitors)
 app.get('/api/health', async (_req: Request, res: Response) => {
@@ -54,6 +156,14 @@ app.get('/api/health', async (_req: Request, res: Response) => {
   }
 });
 
+// Rate-limit sensitive auth, upload, and report endpoints
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
+app.use('/api/auth/forgot-password', authLimiter);
+app.use('/api/auth/reset-password', authLimiter);
+app.use('/api/upload', writeLimiter);
+app.post('/api/reports', writeLimiter);
+
 // Mount modular API routers
 app.use('/api/auth', authRoutes);
 app.use('/api/universities', universityRoutes);
@@ -72,7 +182,7 @@ app.use('/api/*', (err: any, _req: Request, res: Response, _next: express.NextFu
   console.error('Unhandled API Error:', err);
   res.status(500).json({
     success: false,
-    error: err?.message || 'Internal server error',
+    error: isProduction ? 'Internal server error.' : (err?.message || 'Internal server error'),
   });
 });
 
@@ -97,7 +207,8 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { maxAge: '1y', immutable: true }));
+    app.use(express.static(distPath, { maxAge: '1h' }));
     app.get('*', (_req: Request, res: Response) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });

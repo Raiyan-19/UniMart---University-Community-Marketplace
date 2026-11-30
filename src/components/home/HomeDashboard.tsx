@@ -22,7 +22,7 @@ import {
   HelpCircle,
 } from 'lucide-react';
 import { Product } from '../../types';
-import { productsApi, chatApi } from '../../services/api';
+import { productsApi, userApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useUniversity } from '../../context/UniversityContext';
 
@@ -106,18 +106,17 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   useEffect(() => {
     setLoading(true);
     productsApi
-      .getAll({ universityId: selectedUniversity?.id })
+      .getAll({ universityId: selectedUniversity?.id, limit: 5 })
       .then((res) => {
         if (res.data) {
-          const active = res.data.filter((p) => p.status === 'active');
-          setProducts(active.slice(0, 5));
+          setProducts(res.data.slice(0, 5));
         }
       })
       .catch(() => setProducts([]))
       .finally(() => setLoading(false));
   }, [selectedUniversity?.id, user?.id]);
 
-  // Fetch live personal dashboard metrics (My Listings, Saved Items, Messages)
+  // Fetch live personal dashboard metrics in one lightweight SQL count request
   useEffect(() => {
     if (!isAuthenticated || !user?.id) {
       setDashboardStats({ myListings: 0, savedItems: 0, messages: 0 });
@@ -125,17 +124,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     }
 
     let cancelled = false;
-    Promise.all([
-      productsApi.getMyListings().catch(() => null),
-      productsApi.getWishlist().catch(() => null),
-      chatApi.getConversations().catch(() => null),
-    ]).then(([myRes, wishRes, chatRes]) => {
-      if (cancelled) return;
-      const myCount = myRes?.data?.stats?.total ?? (Array.isArray(myRes?.data) ? myRes.data.length : 0);
-      const savedCount = wishRes?.data ? wishRes.data.length : 0;
-      const msgCount = chatRes?.data ? chatRes.data.length : 0;
-      setDashboardStats({ myListings: myCount, savedItems: savedCount, messages: msgCount });
-    });
+    userApi
+      .getDashboardSummary()
+      .then((res) => {
+        if (!cancelled && res.success && res.data) {
+          setDashboardStats(res.data);
+        }
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;
@@ -155,14 +151,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         )
       );
       if (isAuthenticated) {
-        productsApi
-          .getWishlist()
-          .then((res) => {
-            if (res.data) {
-              setDashboardStats((prev) => ({ ...prev, savedItems: res.data!.length }));
-            }
-          })
-          .catch(() => {});
+        setDashboardStats((prev) => ({
+          ...prev,
+          savedItems: Math.max(0, prev.savedItems + (detail.isSaved ? 1 : -1)),
+        }));
       }
     };
     window.addEventListener('unimart:wishlist-updated', handleWishlistUpdate);
@@ -181,6 +173,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               key={activeCampusHero.image}
               src={activeCampusHero.image}
               alt={activeCampusHero.alt}
+              decoding="async"
+              fetchPriority="high"
               className="w-full h-full object-cover object-right sm:object-center transition-all duration-700 ease-in-out"
             />
           </div>

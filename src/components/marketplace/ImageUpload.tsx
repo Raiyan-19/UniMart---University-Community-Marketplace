@@ -1,4 +1,4 @@
-import React, { useState, useRef, ChangeEvent, DragEvent } from 'react';
+import React, { useState, useRef, useEffect, ChangeEvent, DragEvent } from 'react';
 import { UploadCloud, Trash2, Loader2, Plus } from 'lucide-react';
 import { uploadApi } from '../../services/api';
 import { useToast } from '../../context/ToastContext';
@@ -25,6 +25,62 @@ interface UploadItem {
   error?: string;
 }
 
+async function compressImageToDataUrl(file: File, maxDimension = 1280, quality = 0.82): Promise<{ dataUrl: string; mimeType: string }> {
+  const readAsDataUrl = () =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(new Error('Failed to read file from local device.'));
+      reader.readAsDataURL(file);
+    });
+
+  // Skip re-encoding already small images (< 180 KB)
+  if (file.size < 180 * 1024) {
+    return { dataUrl: await readAsDataUrl(), mimeType: file.type || 'image/jpeg' };
+  }
+
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let { width, height } = img;
+        if (width > maxDimension || height > maxDimension) {
+          if (width >= height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          readAsDataUrl().then((dataUrl) => resolve({ dataUrl, mimeType: file.type || 'image/jpeg' }));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const outputMime = file.type === 'image/webp' ? 'image/webp' : 'image/jpeg';
+        const compressed = canvas.toDataURL(outputMime, quality);
+        URL.revokeObjectURL(objectUrl);
+        resolve({ dataUrl: compressed, mimeType: outputMime });
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        readAsDataUrl().then((dataUrl) => resolve({ dataUrl, mimeType: file.type || 'image/jpeg' }));
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      readAsDataUrl().then((dataUrl) => resolve({ dataUrl, mimeType: file.type || 'image/jpeg' }));
+    };
+    img.src = objectUrl;
+  });
+}
+
 export const ImageUpload: React.FC<ImageUploadProps> = ({
   images,
   onChange,
@@ -33,8 +89,13 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
 }) => {
   const { showToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const latestImagesRef = useRef<string[]>(images);
   const [isDragging, setIsDragging] = useState(false);
   const [activeUploads, setActiveUploads] = useState<UploadItem[]>([]);
+
+  useEffect(() => {
+    latestImagesRef.current = images;
+  }, [images]);
 
   const updateUploadingState = (uploads: UploadItem[]) => {
     const uploading = uploads.some((u) => u.status === 'uploading');
@@ -102,16 +163,8 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
       if (!item.file) continue;
 
       try {
-        // Read file as Base64 for upload API
-        const base64Data = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => {
-            const result = reader.result as string;
-            resolve(result);
-          };
-          reader.onerror = () => reject(new Error('Failed to read file from local device.'));
-          reader.readAsDataURL(item.file!);
-        });
+        // Resize and compress large photos client-side before upload
+        const { dataUrl: base64Data, mimeType: encodedMime } = await compressImageToDataUrl(item.file);
 
         // Update progress indication
         setActiveUploads((prev) =>
@@ -122,13 +175,15 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
         const res = await uploadApi.uploadImage({
           data: base64Data,
           filename: item.file.name,
-          mimeType: item.file.type || 'image/jpeg',
+          mimeType: encodedMime,
         });
 
         if (res.success && res.url) {
-          // Success: clean up temporary object URL and add server image URL to form
+          // Success: clean up temporary object URL and append using latest ref so batch uploads never overwrite
           URL.revokeObjectURL(item.previewUrl);
-          onChange([...images, res.url]);
+          const nextImages = [...latestImagesRef.current, res.url];
+          latestImagesRef.current = nextImages;
+          onChange(nextImages);
 
           setActiveUploads((prev) => {
             const remaining = prev.filter((u) => u.id !== item.id);

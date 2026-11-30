@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   User as UserIcon,
   Shield,
@@ -9,11 +9,14 @@ import {
   GraduationCap,
   Save,
   Lock,
+  Loader2,
+  Clock,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useUniversity } from '../../context/UniversityContext';
 import { useToast } from '../../context/ToastContext';
-import { userApi } from '../../services/api';
+import { userApi, uploadApi } from '../../services/api';
+import { validateImageFile } from '../../utils/validation';
 
 export const ProfileSettingsView: React.FC = () => {
   const { user, updateUser } = useAuth();
@@ -33,6 +36,8 @@ export const ProfileSettingsView: React.FC = () => {
   const [designation, setDesignation] = useState(user?.designation || '');
   const [currentSemester, setCurrentSemester] = useState(user?.currentSemester || '3rd Year, 1st Semester');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
 
   // Change Password State
   const [currentPassword, setCurrentPassword] = useState('');
@@ -110,12 +115,43 @@ export const ProfileSettingsView: React.FC = () => {
     }
   };
 
-  const handlePhotoUploadMock = () => {
-    const avatarSeeds = ['Raiyan', 'CampusPro', 'StudentAce', 'TechGuru', 'SmartLearner'];
-    const randomSeed = avatarSeeds[Math.floor(Math.random() * avatarSeeds.length)] + Date.now();
-    const newAvatar = `https://api.dicebear.com/7.x/avataaars/svg?seed=${randomSeed}`;
-    setAvatar(newAvatar);
-    success('Avatar Updated', 'New profile picture generated. Click "Save Changes" to apply.');
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const validation = validateImageFile(file);
+    if (!validation.isValid) {
+      error('Invalid Image', validation.error || 'Please choose a JPG, PNG, or WEBP photo under 5 MB.');
+      return;
+    }
+
+    setIsUploadingAvatar(true);
+    try {
+      const base64Data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as string);
+        reader.onerror = () => reject(new Error('Could not read selected file.'));
+        reader.readAsDataURL(file);
+      });
+
+      const res = await uploadApi.uploadImage({
+        data: base64Data,
+        filename: file.name,
+        mimeType: file.type || 'image/jpeg',
+      });
+
+      if (res.success && res.url) {
+        setAvatar(res.url);
+        success('Photo Uploaded', 'Preview updated. Click "Save Changes" to apply your new profile photo.');
+      } else {
+        throw new Error(res.error || 'Upload failed.');
+      }
+    } catch (err: any) {
+      error('Upload Failed', err.message || 'Could not upload profile photo.');
+    } finally {
+      setIsUploadingAvatar(false);
+    }
   };
 
   const currentDepts = getDepartmentsForUniversity(selectedUnivId);
@@ -187,17 +223,27 @@ export const ProfileSettingsView: React.FC = () => {
               </span>
               <div>
                 <h4 className="text-xs font-bold text-slate-900">Campus Verification</h4>
-                <p className="text-[10px] text-emerald-800 font-medium">Verified University Member</p>
+                <p className="text-[10px] text-emerald-800 font-medium">
+                  {user?.isVerified ? 'Verified University Member' : 'Verification Pending'}
+                </p>
               </div>
             </div>
             <p className="text-[11px] text-slate-600 leading-relaxed">
-              Your account is verified under your official campus email. You can trade and access student services across your university.
+              {user?.isVerified
+                ? 'Your account is verified under your official campus credentials for trusted campus trading.'
+                : 'Your institutional domain is registered. A campus administrator can grant your verified badge.'}
             </p>
             <div className="pt-2 border-t border-emerald-100/60 flex items-center justify-between text-[11px]">
               <span className="text-slate-500 font-medium">Status</span>
-              <span className="inline-flex items-center gap-1 font-bold text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded-full text-[10px]">
-                <CheckCircle className="w-3 h-3" /> Active & Verified
-              </span>
+              {user?.isVerified ? (
+                <span className="inline-flex items-center gap-1 font-bold text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded-full text-[10px]">
+                  <CheckCircle className="w-3 h-3" /> Active & Verified
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 font-bold text-amber-700 bg-amber-100/70 px-2 py-0.5 rounded-full text-[10px]">
+                  <Clock className="w-3 h-3" /> Pending Review
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -222,15 +268,27 @@ export const ProfileSettingsView: React.FC = () => {
                       className="w-14 h-14 rounded-full object-cover ring-2 ring-emerald-600 shadow-xs"
                     />
                     <div>
+                      <input
+                        ref={avatarInputRef}
+                        type="file"
+                        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                        onChange={handleAvatarFileChange}
+                        className="hidden"
+                      />
                       <button
                         type="button"
-                        onClick={handlePhotoUploadMock}
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200/80 rounded-lg text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+                        disabled={isUploadingAvatar}
+                        onClick={() => avatarInputRef.current?.click()}
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200/80 rounded-lg text-xs font-semibold text-slate-700 transition-colors cursor-pointer disabled:opacity-60"
                       >
-                        <Camera className="w-3.5 h-3.5 text-slate-500" />
-                        <span>Change Photo</span>
+                        {isUploadingAvatar ? (
+                          <Loader2 className="w-3.5 h-3.5 text-emerald-600 animate-spin" />
+                        ) : (
+                          <Camera className="w-3.5 h-3.5 text-slate-500" />
+                        )}
+                        <span>{isUploadingAvatar ? 'Uploading...' : 'Change Photo'}</span>
                       </button>
-                      <p className="text-[9px] text-slate-400 mt-1">Random avatar generator</p>
+                      <p className="text-[9px] text-slate-400 mt-1">JPG, PNG, or WEBP (max 5 MB)</p>
                     </div>
                   </div>
                 </div>
@@ -256,9 +314,11 @@ export const ProfileSettingsView: React.FC = () => {
                         value={user?.email || ''}
                         className="w-full px-3.5 py-2.5 bg-slate-100/70 border border-slate-200 rounded-xl text-xs text-slate-500 cursor-not-allowed"
                       />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100">
-                        <CheckCircle className="w-3 h-3 text-emerald-600" /> Verified
-                      </span>
+                      {user?.isEmailVerified && (
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100">
+                          <CheckCircle className="w-3 h-3 text-emerald-600" /> Verified
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -313,9 +373,10 @@ export const ProfileSettingsView: React.FC = () => {
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">University</label>
                     <select
+                      disabled
                       value={selectedUnivId}
-                      onChange={(e) => setSelectedUnivId(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:border-emerald-600 focus:outline-none transition-colors cursor-pointer"
+                      title="Linked to your verified university email domain"
+                      className="w-full px-3.5 py-2.5 bg-slate-100/70 border border-slate-200 rounded-xl text-xs text-slate-500 cursor-not-allowed"
                     >
                       {universities.map((u) => (
                         <option key={u.id} value={u.id}>
@@ -323,6 +384,7 @@ export const ProfileSettingsView: React.FC = () => {
                         </option>
                       ))}
                     </select>
+                    <p className="text-[10px] text-slate-400 mt-1">Tied to your verified institutional email domain</p>
                   </div>
 
                   <div>

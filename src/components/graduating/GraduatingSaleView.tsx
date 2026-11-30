@@ -43,6 +43,7 @@ export const GraduatingSaleView: React.FC<GraduatingSaleViewProps> = ({
   const [userProducts, setUserProducts] = useState<Product[]>([]);
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
   const [loadingUserProducts, setLoadingUserProducts] = useState(false);
+  const [pendingDeleteSaleId, setPendingDeleteSaleId] = useState<string | null>(null);
 
   const fetchSales = async () => {
     setLoading(true);
@@ -103,10 +104,6 @@ export const GraduatingSaleView: React.FC<GraduatingSaleViewProps> = ({
   };
 
   const handleDeleteSale = async (id: string) => {
-    if (!window.confirm('Are you sure you want to delete this graduation clearance bundle?')) {
-      return;
-    }
-
     try {
       const res = await productsApi.deleteGraduationSale(id);
       if (res.success) {
@@ -115,6 +112,8 @@ export const GraduatingSaleView: React.FC<GraduatingSaleViewProps> = ({
       }
     } catch (err: any) {
       showToast(err.message || 'Failed to delete graduation sale.', 'error');
+    } finally {
+      setPendingDeleteSaleId(null);
     }
   };
 
@@ -273,7 +272,7 @@ export const GraduatingSaleView: React.FC<GraduatingSaleViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeleteSale(sale.id)}
+                          onClick={() => setPendingDeleteSaleId(sale.id)}
                           className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-white rounded-lg transition-colors cursor-pointer"
                           title="Delete Clearance Bundle"
                         >
@@ -335,9 +334,9 @@ export const GraduatingSaleView: React.FC<GraduatingSaleViewProps> = ({
 
       {/* Post/Edit Clearance Bundle Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl border border-gray-100 overflow-hidden">
-            <div className="px-6 py-5 border-b border-gray-100 flex items-center justify-between">
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl border border-gray-100 overflow-hidden my-auto">
+            <div className="px-6 py-5 border-b border-gray-100 flex items-center justify-between shrink-0">
               <div>
                 <h2 className="text-lg font-bold text-gray-900">
                   {editingSaleId ? 'Edit Graduation Clearance' : 'Post Graduation Clearance'}
@@ -348,6 +347,7 @@ export const GraduatingSaleView: React.FC<GraduatingSaleViewProps> = ({
               </div>
               <button
                 type="button"
+                aria-label="Close modal"
                 onClick={() => setIsModalOpen(false)}
                 className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center transition cursor-pointer"
               >
@@ -355,7 +355,7 @@ export const GraduatingSaleView: React.FC<GraduatingSaleViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSaveBundle} className="p-6 space-y-4">
+            <form onSubmit={handleSaveBundle} className="p-6 space-y-4 overflow-y-auto">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
                   Graduating Term / Batch <span className="text-red-500">*</span>
@@ -397,10 +397,11 @@ export const GraduatingSaleView: React.FC<GraduatingSaleViewProps> = ({
                     {userProducts.map((p) => {
                       const isSelected = selectedProductIds.includes(p.id);
                       return (
-                        <div
+                        <button
                           key={p.id}
+                          type="button"
                           onClick={() => toggleProductSelect(p.id)}
-                          className="flex items-center justify-between p-2 rounded-lg bg-white border border-gray-100 hover:border-emerald-300 cursor-pointer text-xs"
+                          className="w-full text-left flex items-center justify-between p-2 rounded-lg bg-white border border-gray-100 hover:border-emerald-300 cursor-pointer text-xs"
                         >
                           <div className="flex items-center gap-2">
                             {isSelected ? (
@@ -411,7 +412,7 @@ export const GraduatingSaleView: React.FC<GraduatingSaleViewProps> = ({
                             <span className="font-semibold text-gray-800 line-clamp-1">{p.title}</span>
                           </div>
                           <span className="font-bold text-emerald-700">৳ {p.price.toLocaleString()}</span>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -442,6 +443,34 @@ export const GraduatingSaleView: React.FC<GraduatingSaleViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Modal */}
+      {pendingDeleteSaleId && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl w-full max-w-sm p-5 shadow-2xl border border-gray-100 space-y-4">
+            <h3 className="font-bold text-gray-900 text-base">Delete Clearance Bundle?</h3>
+            <p className="text-xs text-gray-500">
+              Are you sure you want to delete this graduation clearance bundle? Your individual product listings will remain untouched.
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteSaleId(null)}
+                className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteSale(pendingDeleteSaleId)}
+                className="px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-xl cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -67,11 +67,10 @@ export const Header: React.FC<HeaderProps> = ({
   searchQuery = '',
   onSearchChange,
 }) => {
-  const { user, isAuthenticated, logout, switchDemoRole } = useAuth();
+  const { user, isAuthenticated, logout } = useAuth();
   const { universities, selectedUniversityId, setSelectedUniversityId, selectedUniversity } = useUniversity();
   const [showUnivDropdown, setShowUnivDropdown] = useState(false);
   const [showUserDropdown, setShowUserDropdown] = useState(false);
-  const [showDemoRoleMenu, setShowDemoRoleMenu] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [localSearch, setLocalSearch] = useState(searchQuery);
 
@@ -83,7 +82,6 @@ export const Header: React.FC<HeaderProps> = ({
 
   const univDropdownRef = useRef<HTMLDivElement>(null);
   const userDropdownRef = useRef<HTMLDivElement>(null);
-  const demoRoleDropdownRef = useRef<HTMLDivElement>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const mobileSearchContainerRef = useRef<HTMLDivElement>(null);
 
@@ -138,9 +136,6 @@ export const Header: React.FC<HeaderProps> = ({
       if (userDropdownRef.current && !userDropdownRef.current.contains(target)) {
         setShowUserDropdown(false);
       }
-      if (demoRoleDropdownRef.current && !demoRoleDropdownRef.current.contains(target)) {
-        setShowDemoRoleMenu(false);
-      }
       if (
         searchContainerRef.current &&
         !searchContainerRef.current.contains(target) &&
@@ -154,7 +149,6 @@ export const Header: React.FC<HeaderProps> = ({
       if (e.key === 'Escape') {
         setShowUnivDropdown(false);
         setShowUserDropdown(false);
-        setShowDemoRoleMenu(false);
         setShowSuggestions(false);
       }
     };
@@ -437,62 +431,6 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </div>
 
-          {/* Quick Demo Role Switcher (For seamless testing of all 3 roles) */}
-          <div ref={demoRoleDropdownRef} className="relative hidden xl:block">
-            <button
-              onClick={() => setShowDemoRoleMenu(!showDemoRoleMenu)}
-              className="px-2.5 py-1 text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-md hover:bg-emerald-100 transition-colors flex items-center gap-1"
-              title="Test RBAC as Student, Teacher, or Admin"
-            >
-              <span>Demo Role: {user?.role ? user.role.toUpperCase() : 'GUEST'}</span>
-              <ChevronDown className="w-3 h-3" />
-            </button>
-
-            {showDemoRoleMenu && (
-              <div
-                className="absolute right-0 mt-1.5 w-48 bg-white rounded-lg shadow-lg border border-slate-200 py-1 z-50 text-xs"
-                onMouseLeave={() => setShowDemoRoleMenu(false)}
-              >
-                <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase">
-                  Switch Active Persona
-                </div>
-                <button
-                  onClick={() => {
-                    switchDemoRole('student');
-                    setShowDemoRoleMenu(false);
-                  }}
-                  className={`w-full text-left px-3 py-1.5 hover:bg-slate-100 ${
-                    user?.role === 'student' ? 'text-emerald-700 font-bold bg-emerald-50' : 'text-slate-700'
-                  }`}
-                >
-                  🎓 Student (Raiyan)
-                </button>
-                <button
-                  onClick={() => {
-                    switchDemoRole('teacher');
-                    setShowDemoRoleMenu(false);
-                  }}
-                  className={`w-full text-left px-3 py-1.5 hover:bg-slate-100 ${
-                    user?.role === 'teacher' ? 'text-emerald-700 font-bold bg-emerald-50' : 'text-slate-700'
-                  }`}
-                >
-                  🧑‍🏫 Teacher (Dr. Amin)
-                </button>
-                <button
-                  onClick={() => {
-                    switchDemoRole('admin');
-                    setShowDemoRoleMenu(false);
-                  }}
-                  className={`w-full text-left px-3 py-1.5 hover:bg-slate-100 ${
-                    user?.role === 'admin' ? 'text-emerald-700 font-bold bg-emerald-50' : 'text-slate-700'
-                  }`}
-                >
-                  🛡️ Admin (Sara Khan)
-                </button>
-              </div>
-            )}
-          </div>
-
           {/* Notifications Button */}
           {isAuthenticated && (
             <button
@@ -607,58 +545,6 @@ export const Header: React.FC<HeaderProps> = ({
                       <span>Admin Control Panel</span>
                     </button>
                   )}
-
-                  {/* Quick Persona Switcher for easy testing */}
-                  <div className="border-t border-slate-100 mt-1 pt-1.5 px-3 py-1 bg-slate-50/70">
-                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                      Switch Role (Demo)
-                    </p>
-                    <div className="grid grid-cols-3 gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          switchDemoRole('student');
-                          setShowUserDropdown(false);
-                        }}
-                        className={`px-1 py-1 text-[10px] font-semibold rounded text-center transition ${
-                          user.role === 'student'
-                            ? 'bg-emerald-700 text-white font-bold'
-                            : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        Student
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          switchDemoRole('teacher');
-                          setShowUserDropdown(false);
-                        }}
-                        className={`px-1 py-1 text-[10px] font-semibold rounded text-center transition ${
-                          user.role === 'teacher'
-                            ? 'bg-emerald-700 text-white font-bold'
-                            : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        Teacher
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          switchDemoRole('admin');
-                          setShowUserDropdown(false);
-                          onNavigate('admin');
-                        }}
-                        className={`px-1 py-1 text-[10px] font-semibold rounded text-center transition ${
-                          user.role === 'admin'
-                            ? 'bg-emerald-700 text-white font-bold'
-                            : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        Admin
-                      </button>
-                    </div>
-                  </div>
 
                   <div className="border-t border-slate-100 mt-1 pt-1">
                     <button

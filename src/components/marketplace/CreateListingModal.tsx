@@ -53,14 +53,14 @@ export const CreateListingModal: React.FC<CreateListingModalProps> = ({
   );
   const [condition, setCondition] = useState<any>(editingProduct?.condition || 'Good Condition');
   const [location, setLocation] = useState(
-    editingProduct?.location || `${user?.universityId ? 'Campus Area' : 'BAUST (On Campus)'}`
+    editingProduct?.location || (user?.universityShortName ? `${user.universityShortName} (On Campus)` : 'On Campus')
   );
   const [description, setDescription] = useState(editingProduct?.description || '');
   const [featuresInput, setFeaturesInput] = useState(
     editingProduct?.features ? editingProduct.features.join(', ') : ''
   );
   const [images, setImages] = useState<string[]>(
-    editingProduct?.images || [PRESET_PHOTOS[0].url]
+    editingProduct?.images || []
   );
   const [isUploadingImages, setIsUploadingImages] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -225,7 +225,7 @@ export const CreateListingModal: React.FC<CreateListingModalProps> = ({
                 <input
                   type="number"
                   min="0"
-                  step="10"
+                  step="1"
                   required
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
@@ -246,7 +246,7 @@ export const CreateListingModal: React.FC<CreateListingModalProps> = ({
                 <input
                   type="number"
                   min="0"
-                  step="10"
+                  step="1"
                   value={originalPrice}
                   onChange={(e) => setOriginalPrice(e.target.value)}
                   placeholder="e.g. 2400"

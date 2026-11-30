@@ -44,9 +44,9 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
-      <div className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/80">
+    <div className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-150">
+      <div className="relative w-full max-w-md max-h-[92vh] flex flex-col bg-white rounded-2xl shadow-2xl overflow-hidden my-auto">
+        <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/80 shrink-0">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-full bg-red-100 text-red-700 flex items-center justify-center">
               <Flag className="w-4 h-4" />
@@ -54,14 +54,16 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
             <h3 className="font-bold text-gray-900 text-base">Report a Problem</h3>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-gray-200 text-gray-500 hover:text-gray-900"
+            aria-label="Close modal"
+            className="p-1.5 rounded-full hover:bg-gray-200 text-gray-500 hover:text-gray-900 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4 overflow-y-auto">
           {targetProduct && (
             <div className="p-3 bg-red-50/60 border border-red-100 rounded-xl text-xs text-red-950 flex items-center gap-2.5">
               <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />

@@ -17,7 +17,6 @@ interface AuthContextType {
   dismissEmailVerification: () => void;
   logout: () => Promise<void>;
   updateUser: (updated: User) => void;
-  switchDemoRole: (role: 'student' | 'teacher' | 'admin') => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -61,31 +60,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsLoading(false);
     }
   }, []);
-
-  const switchDemoRoleInternal = async (targetRole: 'student' | 'teacher' | 'admin') => {
-    try {
-      let email = 'raiyan19@student.baust.edu.bd';
-      let password = 'password123';
-      if (targetRole === 'teacher') {
-        email = 'aminul@baust.edu.bd';
-        password = 'password123';
-      } else if (targetRole === 'admin') {
-        email = 'admin@unimart.edu.bd';
-        password = 'admin123';
-      }
-
-      const res = await authApi.login({ email, password });
-      if (res.success && res.user && res.token) {
-        setUser(res.user);
-        setToken(res.token);
-        setStoredToken(res.token, res.user.id);
-        setRequiresEmailVerification(false);
-        setUnverifiedUser(null);
-      }
-    } catch (e) {
-      console.error('Demo switch error:', e);
-    }
-  };
 
   useEffect(() => {
     loadCurrentUser();
@@ -223,13 +197,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(updated);
   };
 
-  const switchDemoRole = async (targetRole: 'student' | 'teacher' | 'admin') => {
-    setIsLoading(true);
-    await switchDemoRoleInternal(targetRole);
-    setIsLoading(false);
-    success('Role Switched', `Switched active profile to ${targetRole.toUpperCase()}`);
-  };
-
   return (
     <AuthContext.Provider
       value={{
@@ -246,7 +213,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         dismissEmailVerification,
         logout,
         updateUser,
-        switchDemoRole,
       }}
     >
       {children}

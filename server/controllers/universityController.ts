@@ -64,12 +64,20 @@ export async function createUniversity(req: Request, res: Response): Promise<voi
       return;
     }
 
-    const newId = `univ-${shortName.toLowerCase().replace(/[^a-z0-9]/g, '')}-${Date.now().toString().slice(-4)}`;
+    const cleanShortName = shortName.trim().toUpperCase();
+    const cleanDomain = domain.trim().toLowerCase();
+    const existingAll = await db.getAllUniversities();
+    if (existingAll.some((u) => u.shortName.toUpperCase() === cleanShortName || u.domain.toLowerCase() === cleanDomain)) {
+      res.status(409).json({ success: false, error: 'A university with this short name or domain already exists.' });
+      return;
+    }
+
+    const newId = `univ-${cleanShortName.toLowerCase().replace(/[^a-z0-9]/g, '')}-${Date.now().toString().slice(-4)}`;
     const newUniv: IUniversityDocument = {
       _id: newId,
       name: name.trim(),
-      shortName: shortName.trim().toUpperCase(),
-      domain: domain.trim().toLowerCase(),
+      shortName: cleanShortName,
+      domain: cleanDomain,
       location: location || '',
       logo: logo || '🏛️',
       departmentIds: [],
@@ -111,9 +119,18 @@ export async function updateUniversity(req: Request, res: Response): Promise<voi
 export async function deleteUniversity(req: Request, res: Response): Promise<void> {
   try {
     const { id } = req.params;
+    const univ = await db.findUniversityById(id);
+    if (!univ) {
+      res.status(404).json({ success: false, error: 'University not found.' });
+      return;
+    }
+
     const deleted = await db.deleteUniversity(id);
     if (!deleted) {
-      res.status(404).json({ success: false, error: 'University not found.' });
+      res.status(409).json({
+        success: false,
+        error: 'Cannot delete this university while users or listings still belong to it.',
+      });
       return;
     }
     res.json({ success: true, message: 'University and related departments removed.' });

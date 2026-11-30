@@ -24,7 +24,7 @@ interface FAQItem {
 const FAQS: FAQItem[] = [
   {
     q: 'How do I create and verify my account on UniMart?',
-    a: 'Click on "Sign In / Register" in the top navigation bar. Select your campus (e.g. BAUST, DU, RU, BRUR), enter your official university email domain, and submit the 6-digit verification OTP sent to your inbox. Once confirmed, your account receives the verified campus badge.',
+    a: 'Click on "Sign In / Register" in the top navigation bar, select your campus (e.g. BAUST, DU, RU, BRUR), and register using your official university email domain (@baust.edu.bd, @du.ac.bd, etc.). Once registered, sign in immediately with your credentials.',
     category: 'getting-started',
   },
   {

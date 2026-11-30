@@ -56,11 +56,14 @@ export const BrowseMarketplaceView: React.FC<BrowseMarketplaceViewProps> = ({
 
   // Filters state
   const [search, setSearch] = useState(searchQueryProp || '');
+  const [debouncedSearch, setDebouncedSearch] = useState(searchQueryProp || '');
   const [selectedCategory, setSelectedCategory] = useState(selectedCategoryProp || 'all');
   const [selectedCondition, setSelectedCondition] = useState('All');
   const [selectedSellerType, setSelectedSellerType] = useState('all');
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
+  const [debouncedMinPrice, setDebouncedMinPrice] = useState('');
+  const [debouncedMaxPrice, setDebouncedMaxPrice] = useState('');
   const [sortBy, setSortBy] = useState('newest');
   const [univFilter, setUnivFilter] = useState(selectedUniversity?.id || 'all');
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
@@ -83,20 +86,31 @@ export const BrowseMarketplaceView: React.FC<BrowseMarketplaceViewProps> = ({
   useEffect(() => {
     if (searchQueryProp !== undefined) {
       setSearch(searchQueryProp);
+      setDebouncedSearch(searchQueryProp);
     }
   }, [searchQueryProp]);
+
+  // Debounce text & price filter changes to prevent redundant per-keystroke queries
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setDebouncedMinPrice(minPrice);
+      setDebouncedMaxPrice(maxPrice);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search, minPrice, maxPrice]);
 
   const fetchProducts = async () => {
     setLoading(true);
     try {
       const res = await productsApi.getAll({
-        search: search.trim() || undefined,
+        search: debouncedSearch.trim() || undefined,
         category: selectedCategory !== 'all' ? selectedCategory : undefined,
         universityId: univFilter !== 'all' ? univFilter : undefined,
         condition: selectedCondition !== 'All' ? selectedCondition : undefined,
         sellerType: selectedSellerType !== 'all' ? selectedSellerType : undefined,
-        minPrice: minPrice ? Number(minPrice) : undefined,
-        maxPrice: maxPrice ? Number(maxPrice) : undefined,
+        minPrice: debouncedMinPrice ? Number(debouncedMinPrice) : undefined,
+        maxPrice: debouncedMaxPrice ? Number(debouncedMaxPrice) : undefined,
         sort: sortBy,
       });
       setProducts(res.data || []);
@@ -109,7 +123,7 @@ export const BrowseMarketplaceView: React.FC<BrowseMarketplaceViewProps> = ({
 
   useEffect(() => {
     fetchProducts();
-  }, [search, selectedCategory, selectedCondition, selectedSellerType, sortBy, univFilter]);
+  }, [debouncedSearch, debouncedMinPrice, debouncedMaxPrice, selectedCategory, selectedCondition, selectedSellerType, sortBy, univFilter]);
 
   useEffect(() => {
     const handleWishlistEvent = (e: Event) => {
@@ -157,12 +171,15 @@ export const BrowseMarketplaceView: React.FC<BrowseMarketplaceViewProps> = ({
 
   const handleResetFilters = () => {
     setSearch('');
+    setDebouncedSearch('');
     if (onSearchChange) onSearchChange('');
     setSelectedCategory('all');
     setSelectedCondition('All');
     setSelectedSellerType('all');
     setMinPrice('');
     setMaxPrice('');
+    setDebouncedMinPrice('');
+    setDebouncedMaxPrice('');
     setSortBy('newest');
     setUnivFilter('all');
   };

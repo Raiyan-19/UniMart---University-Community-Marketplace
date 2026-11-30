@@ -17,12 +17,12 @@ import {
   deleteGraduationSale,
   getGuides,
 } from '../controllers/productController';
-import { requireAuth } from '../middleware/authMiddleware';
+import { requireAuth, optionalAuth } from '../middleware/authMiddleware';
 
 const router = Router();
 
-// Public / Guest accessible endpoints
-router.get('/', getProducts);
+// Public / Guest accessible endpoints (optionalAuth populates req.user for wishlist state)
+router.get('/', optionalAuth, getProducts);
 router.get('/services', getCampusServices);
 router.post('/services', requireAuth, createCampusService);
 router.get('/service-categories', getServiceCategories);
@@ -33,7 +33,7 @@ router.put('/graduation-sales/:id', requireAuth, updateGraduationSale);
 router.delete('/graduation-sales/:id', requireAuth, deleteGraduationSale);
 router.get('/wishlist', requireAuth, getUserWishlist);
 router.get('/my-listings', requireAuth, getMyListings);
-router.get('/:id', getProductById);
+router.get('/:id', optionalAuth, getProductById);
 
 // Authenticated product actions
 router.post('/', requireAuth, createProduct);

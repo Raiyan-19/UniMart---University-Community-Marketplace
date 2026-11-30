@@ -21,9 +21,10 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useUniversity } from '../../context/UniversityContext';
 import { useToast } from '../../context/ToastContext';
+import { authApi } from '../../services/api';
 import { validateRegistration, isUniversityEmail } from '../../utils/validation';
 
-export type AuthMode = 'login' | 'register' | 'verify' | 'verified_success' | 'forgot_password';
+export type AuthMode = 'login' | 'register' | 'verify' | 'verified_success' | 'forgot_password' | 'reset_password';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -69,8 +70,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [otpHint, setOtpHint] = useState<string | null>(null);
   const [emailNotice, setEmailNotice] = useState<{ sent: boolean; error?: string } | null>(null);
 
-  // Forgot password state
+  // Forgot & Reset password state
   const [forgotEmail, setForgotEmail] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
 
   const selectedUniv = universities.find((u) => u.id === selectedUnivId);
 
@@ -998,7 +1002,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <div>
                   <h3 className="text-2xl font-bold text-slate-900 tracking-tight">Forgot Password</h3>
                   <p className="text-xs text-slate-500 mt-1">
-                    Enter your university email to receive a password reset link.
+                    Enter your university email to receive a 6-digit password reset code.
                   </p>
                 </div>
 
@@ -1007,10 +1011,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     e.preventDefault();
                     setIsSubmitting(true);
                     try {
-                      const res = await (await import('../../services/api')).authApi.forgotPassword(forgotEmail);
+                      const res = await authApi.forgotPassword(forgotEmail);
                       if (res.success) {
-                        success('Reset Link Sent', 'Please check your university inbox.');
-                        setMode('login');
+                        success('Reset Code Sent', 'Check your university inbox for your 6-digit reset code.');
+                        setResetCode('');
+                        setResetNewPassword('');
+                        setResetConfirmPassword('');
+                        setMode('reset_password');
                       }
                     } catch (err: any) {
                       error('Error', err.message);
@@ -1040,20 +1047,168 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <button
                     type="submit"
                     disabled={isSubmitting}
-                    className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-md shadow-emerald-900/10 cursor-pointer"
+                    className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-md shadow-emerald-900/10 cursor-pointer disabled:opacity-60"
                   >
-                    <span>{isSubmitting ? 'Sending...' : 'Send Reset Link'}</span>
+                    <span>{isSubmitting ? 'Sending...' : 'Send Reset Code'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </form>
 
-                <div className="text-center text-xs">
+                <div className="flex items-center justify-between text-xs">
                   <button
                     type="button"
                     onClick={() => setMode('login')}
                     className="text-emerald-700 font-bold hover:underline cursor-pointer"
                   >
                     ← Back to Login
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('reset_password')}
+                    className="text-slate-500 hover:text-emerald-700 font-semibold hover:underline cursor-pointer"
+                  >
+                    Already have a code?
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 6. RESET PASSWORD MODE */}
+            {mode === 'reset_password' && (
+              <div className="space-y-5">
+                <div>
+                  <h3 className="text-2xl font-bold text-slate-900 tracking-tight">Set New Password</h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Enter the 6-digit reset code sent to your university email and choose a new password.
+                  </p>
+                </div>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!resetCode.trim()) {
+                      error('Missing Code', 'Please enter the 6-digit reset code from your email.');
+                      return;
+                    }
+                    if (resetNewPassword.length < 6) {
+                      error('Weak Password', 'Password must be at least 6 characters long.');
+                      return;
+                    }
+                    if (resetNewPassword !== resetConfirmPassword) {
+                      error('Password Mismatch', 'New password and confirmation do not match.');
+                      return;
+                    }
+                    setIsSubmitting(true);
+                    try {
+                      const res = await authApi.resetPassword(resetCode.trim(), resetNewPassword);
+                      if (res.success) {
+                        success('Password Updated', 'Your password has been reset. You can now sign in.');
+                        if (forgotEmail) setLoginEmail(forgotEmail);
+                        setLoginPassword('');
+                        setResetCode('');
+                        setResetNewPassword('');
+                        setResetConfirmPassword('');
+                        setMode('login');
+                      }
+                    } catch (err: any) {
+                      error('Reset Failed', err.message || 'Invalid or expired reset code.');
+                    } finally {
+                      setIsSubmitting(false);
+                    }
+                  }}
+                  className="space-y-3.5"
+                >
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      6-Digit Reset Code
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      value={resetCode}
+                      onChange={(e) => setResetCode(e.target.value.replace(/\s+/g, ''))}
+                      placeholder="Enter 6-digit code"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono tracking-widest text-slate-800 focus:bg-white focus:border-emerald-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      New Password
+                    </label>
+                    <div className="relative">
+                      <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={resetNewPassword}
+                        onChange={(e) => setResetNewPassword(e.target.value)}
+                        placeholder="At least 6 characters"
+                        className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:border-emerald-600 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                        aria-label="Toggle password visibility"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Confirm New Password
+                    </label>
+                    <div className="relative">
+                      <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                      <input
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={resetConfirmPassword}
+                        onChange={(e) => setResetConfirmPassword(e.target.value)}
+                        placeholder="Re-enter new password"
+                        className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:border-emerald-600 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                        aria-label="Toggle confirm password visibility"
+                      >
+                        {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-md shadow-emerald-900/10 cursor-pointer disabled:opacity-60"
+                  >
+                    <span>{isSubmitting ? 'Updating...' : 'Reset Password'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </form>
+
+                <div className="flex items-center justify-between text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setMode('forgot_password')}
+                    className="text-slate-500 hover:text-emerald-700 font-semibold hover:underline cursor-pointer"
+                  >
+                    ← Request New Code
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('login')}
+                    className="text-emerald-700 font-bold hover:underline cursor-pointer"
+                  >
+                    Back to Login
                   </button>
                 </div>
               </div>

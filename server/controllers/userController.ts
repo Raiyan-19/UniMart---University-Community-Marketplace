@@ -11,6 +11,15 @@ export async function getProfile(req: Request, res: Response): Promise<void> {
   res.json({ success: true, data: await formatUserResponse(req.user) });
 }
 
+export async function getDashboardSummary(req: Request, res: Response): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ success: false, error: 'Unauthorized' });
+    return;
+  }
+  const counts = await db.getDashboardSummaryCounts(req.user._id);
+  res.json({ success: true, data: counts });
+}
+
 export async function updateProfile(req: Request, res: Response): Promise<void> {
   if (!req.user) {
     res.status(401).json({ success: false, error: 'Unauthorized' });
@@ -35,7 +44,11 @@ export async function updateProfile(req: Request, res: Response): Promise<void> 
   if (avatar) updates.avatar = avatar;
   if (departmentId) {
     const dept = await db.findDepartmentById(departmentId);
-    if (dept) updates.departmentId = departmentId;
+    if (!dept || dept.universityId !== req.user.universityId) {
+      res.status(400).json({ success: false, error: 'Selected department does not belong to your university.' });
+      return;
+    }
+    updates.departmentId = departmentId;
   }
   if (studentId !== undefined && req.user.role === 'student') updates.studentId = studentId.trim();
   if (designation !== undefined && req.user.role === 'teacher') updates.designation = designation.trim();
@@ -93,7 +106,9 @@ export async function getPublicProfile(req: Request, res: Response): Promise<voi
     return;
   }
 
-  const safeProfile = await formatUserResponse(user);
+  const fullProfile = await formatUserResponse(user);
+  // Strip private PII from public profile responses
+  const { email: _email, phone: _phone, studentId: _studentId, ...safeProfile } = fullProfile;
   res.json({ success: true, data: safeProfile });
 }
 

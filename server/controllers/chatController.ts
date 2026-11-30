@@ -1,27 +1,31 @@
 import { Request, Response } from 'express';
+import crypto from 'node:crypto';
 import { db } from '../db/store';
 import { IConversationDocument } from '../db/schema';
 import { Conversation, ChatMessage } from '../../src/types';
 
 async function formatConversation(doc: IConversationDocument, currentUserId: string): Promise<Conversation> {
   const otherUserId = doc.participantIds.find((id) => id !== currentUserId) || doc.participantIds[0];
-  const [otherUser, prod] = await Promise.all([
+  const isServiceThread = doc.productId.startsWith('service:');
+  const serviceId = isServiceThread ? doc.productId.slice('service:'.length) : '';
+  const [otherUser, prod, svc] = await Promise.all([
     otherUserId ? db.findUserById(otherUserId) : Promise.resolve(undefined),
-    db.findProductById(doc.productId),
+    !isServiceThread ? db.findProductById(doc.productId) : Promise.resolve(undefined),
+    isServiceThread ? db.findServiceById(serviceId) : Promise.resolve(undefined),
   ]);
   const otherUniv = otherUser?.universityId ? await db.findUniversityById(otherUser.universityId) : undefined;
 
   return {
     id: doc._id,
     productId: doc.productId,
-    productTitle: prod?.title || 'Campus Listing',
+    productTitle: svc?.title || prod?.title || 'Campus Listing',
     productPrice: prod?.price || 0,
     productImage: prod?.images?.[0] || 'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?auto=format&fit=crop&w=400&q=80',
     participantIds: doc.participantIds,
     otherUserName: otherUser?.name || 'Fellow Student',
     otherUserAvatar: otherUser?.avatar,
     otherUserRole: otherUser?.role || 'student',
-    otherUserUniversity: otherUniv?.shortName || 'BAUST',
+    otherUserUniversity: otherUniv?.shortName || 'Campus',
     lastMessage: doc.lastMessage,
     lastMessageAt: doc.lastMessageAt || doc.lastMessageTimestamp || doc.updatedAt,
     unreadCount: (doc.unreadCount?.[currentUserId] ?? doc.unreadCountByUser?.[currentUserId]) || 0,
@@ -145,39 +149,65 @@ export async function sendMessage(req: Request, res: Response): Promise<void> {
 export async function startConversationForProduct(req: Request, res: Response): Promise<void> {
   try {
     const buyerId = req.user?._id;
-    const { productId, initialMessage } = req.body;
+    const { productId, serviceId, initialMessage } = req.body;
 
     if (!buyerId) {
       res.status(401).json({ success: false, error: 'Unauthorized' });
       return;
     }
 
-    const prod = await db.findProductById(productId);
-    if (!prod) {
-      res.status(404).json({ success: false, error: 'Product not found.' });
-      return;
+    let threadKey: string;
+    let targetOwnerId = '';
+
+    if (typeof serviceId === 'string' && serviceId.trim() || (typeof productId === 'string' && productId.startsWith('service:'))) {
+      const cleanServiceId = (typeof serviceId === 'string' && serviceId.trim())
+        ? serviceId.trim()
+        : (productId as string).slice('service:'.length);
+      const svc = await db.findServiceById(cleanServiceId);
+      if (!svc) {
+        res.status(404).json({ success: false, error: 'Service not found.' });
+        return;
+      }
+      if (svc.providerId === buyerId) {
+        res.status(400).json({ success: false, error: 'You cannot request your own service.' });
+        return;
+      }
+      threadKey = `service:${svc._id}`;
+      targetOwnerId = svc.providerId;
+    } else {
+      if (typeof productId !== 'string' || !productId.trim()) {
+        res.status(400).json({ success: false, error: 'Product or service ID is required.' });
+        return;
+      }
+      const cleanProductId = productId.trim();
+      const prod = await db.findProductById(cleanProductId);
+      if (!prod) {
+        res.status(404).json({ success: false, error: 'Product not found.' });
+        return;
+      }
+      if (prod.sellerId === buyerId) {
+        res.status(400).json({ success: false, error: 'You cannot chat with yourself on your own listing.' });
+        return;
+      }
+      threadKey = cleanProductId;
+      targetOwnerId = prod.sellerId;
     }
 
-    if (prod.sellerId === buyerId) {
-      res.status(400).json({ success: false, error: 'You cannot chat with yourself on your own listing.' });
-      return;
-    }
-
-    let conv = await db.findConversation(productId, buyerId, prod.sellerId);
+    let conv = await db.findConversation(threadKey, buyerId, targetOwnerId);
     if (!conv) {
       conv = await db.createConversation({
-        _id: `conv-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        productId,
-        participantIds: [buyerId, prod.sellerId],
-        lastMessage: initialMessage || 'Started a conversation about this listing.',
+        _id: `conv-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+        productId: threadKey,
+        participantIds: [buyerId, targetOwnerId],
+        lastMessage: initialMessage || 'Started a conversation.',
         lastMessageTimestamp: new Date().toISOString(),
         lastMessageAt: new Date().toISOString(),
         unreadCountByUser: {
-          [prod.sellerId]: initialMessage && initialMessage.trim() ? 0 : 1,
+          [targetOwnerId]: initialMessage && initialMessage.trim() ? 0 : 1,
           [buyerId]: 0,
         },
         unreadCount: {
-          [prod.sellerId]: initialMessage && initialMessage.trim() ? 0 : 1,
+          [targetOwnerId]: initialMessage && initialMessage.trim() ? 0 : 1,
           [buyerId]: 0,
         },
         createdAt: new Date().toISOString(),
@@ -187,10 +217,10 @@ export async function startConversationForProduct(req: Request, res: Response): 
 
     if (initialMessage && initialMessage.trim()) {
       await db.createMessage({
-        _id: `msg-${Date.now()}`,
+        _id: `msg-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
         conversationId: conv._id,
         senderId: buyerId,
-        receiverId: prod.sellerId,
+        receiverId: targetOwnerId,
         content: initialMessage.trim(),
         text: initialMessage.trim(),
         createdAt: new Date().toISOString(),

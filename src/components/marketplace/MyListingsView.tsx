@@ -39,6 +39,7 @@ export const MyListingsView: React.FC<MyListingsViewProps> = ({
     totalViews: 0,
   });
   const [loading, setLoading] = useState(true);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
   const fetchMyListings = async () => {
     setLoading(true);
@@ -94,12 +95,17 @@ export const MyListingsView: React.FC<MyListingsViewProps> = ({
     }
   };
 
-  const handleDelete = async (productId: string, e: React.MouseEvent) => {
+  const handleDelete = (productId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!window.confirm('Are you sure you want to delete this listing?')) return;
+    setPendingDeleteId(productId);
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDeleteId) return;
     try {
-      await productsApi.delete(productId);
+      await productsApi.delete(pendingDeleteId);
       showToast('Listing removed successfully.', 'info');
+      setPendingDeleteId(null);
       fetchMyListings();
     } catch (err: any) {
       showToast(err.message || 'Failed to delete listing.', 'error');
@@ -308,6 +314,34 @@ export const MyListingsView: React.FC<MyListingsViewProps> = ({
           >
             + Post Your First Listing
           </button>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {pendingDeleteId && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl w-full max-w-sm p-5 shadow-2xl border border-gray-100 space-y-4">
+            <h3 className="font-bold text-gray-900 text-base">Delete Listing?</h3>
+            <p className="text-xs text-gray-500">
+              Are you sure you want to permanently delete this listing? This action cannot be undone.
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteId(null)}
+                className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDelete}
+                className="px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-xl cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

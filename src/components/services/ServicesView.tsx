@@ -21,7 +21,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useUniversity } from '../../context/UniversityContext';
 
 interface ServicesViewProps {
-  onContactProvider: (providerName: string, serviceTitle: string) => void;
+  onContactProvider: (providerName: string, serviceTitle: string, serviceId?: string) => void;
   onOpenAuthModal?: () => void;
 }
 
@@ -116,7 +116,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ onContactProvider, o
         title: formTitle.trim(),
         category: formCategory,
         rate: formRate.trim(),
-        location: formLocation.trim() || 'BAUST (On Campus)',
+        location: formLocation.trim() || `${selectedUniversity?.shortName || 'Campus'} (On Campus)`,
         description: formDescription.trim(),
       });
 
@@ -301,16 +301,16 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ onContactProvider, o
                           {service.providerName || 'Campus Expert'}
                         </div>
                         <div className="text-[10px] text-emerald-600 flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          Online
+                          <ShieldCheck className="w-3 h-3" />
+                          Verified Campus Member
                         </div>
                       </div>
                     </div>
 
                     <button
                       type="button"
-                      onClick={() => onContactProvider(service.providerName || 'Campus Expert', service.title)}
-                      className="px-3.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-semibold border border-emerald-200 transition"
+                      onClick={() => onContactProvider(service.providerName || 'Campus Expert', service.title, service.id)}
+                      className="px-3.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-semibold border border-emerald-200 transition cursor-pointer"
                     >
                       Request Service
                     </button>
@@ -409,10 +409,10 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ onContactProvider, o
 
       {/* Offer Service Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl border border-gray-100 overflow-hidden">
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl border border-gray-100 overflow-hidden my-auto">
             {/* Modal Header */}
-            <div className="px-6 py-5 border-b border-gray-100 flex items-center justify-between">
+            <div className="px-6 py-5 border-b border-gray-100 flex items-center justify-between shrink-0">
               <div>
                 <h2 className="text-lg font-bold text-gray-900">Offer a Campus Service</h2>
                 <p className="text-xs text-gray-500 mt-0.5">
@@ -421,15 +421,16 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ onContactProvider, o
               </div>
               <button
                 type="button"
+                aria-label="Close modal"
                 onClick={() => setIsModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center transition"
+                className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {/* Modal Form */}
-            <form onSubmit={handleCreateService} className="p-6 space-y-4">
+            <form onSubmit={handleCreateService} className="p-6 space-y-4 overflow-y-auto">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
                   Service Title <span className="text-red-500">*</span>

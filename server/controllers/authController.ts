@@ -1,10 +1,11 @@
 import { Request, Response } from 'express';
-import { db, hashPassword, verifyPassword, generateToken, generateOTP } from '../db/store';
+import crypto from 'node:crypto';
+import { db, hashPassword, verifyPassword, generateOTP, hashSecretToken } from '../db/store';
 import { signAuthToken } from '../middleware/authMiddleware';
 import { validateRegistration, isUniversityEmail } from '../../src/utils/validation';
 import { IUserDocument } from '../db/schema';
 import { User } from '../../src/types';
-import { sendVerificationEmail, getEmailProviderStatus } from '../services/emailService';
+import { sendVerificationEmail, sendPasswordResetEmail, getEmailProviderStatus } from '../services/emailService';
 
 // Helper to format IUserDocument into client-safe User entity
 export async function formatUserResponse(doc: IUserDocument): Promise<User> {
@@ -84,10 +85,10 @@ export async function register(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    if (!dept) {
+    if (!dept || dept.universityId !== universityId) {
       res.status(400).json({
         success: false,
-        error: 'The selected department was not found.',
+        error: 'The selected department was not found for the chosen university.',
       });
       return;
     }
@@ -131,7 +132,7 @@ export async function register(req: Request, res: Response): Promise<void> {
     const createdUser = await db.createUser(newUserDoc);
 
     await db.createNotification({
-      _id: `notif-${Date.now()}`,
+      _id: `notif-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       userId: newUserId,
       type: 'system',
       title: 'Welcome to UniMart!',
@@ -432,54 +433,90 @@ export async function logout(_req: Request, res: Response): Promise<void> {
 }
 
 export async function forgotPassword(req: Request, res: Response): Promise<void> {
-  const { email } = req.body;
-  if (!email) {
-    res.status(400).json({ success: false, error: 'Email address is required.' });
-    return;
+  try {
+    const { email } = req.body;
+    if (!email || typeof email !== 'string') {
+      res.status(400).json({ success: false, error: 'Email address is required.' });
+      return;
+    }
+
+    const user = await db.findUserByEmail(email);
+    if (!user) {
+      res.json({
+        success: true,
+        message: 'If this email is registered, a 6-digit password reset code has been sent.',
+      });
+      return;
+    }
+
+    const resetCode = generateOTP();
+    const tokenHash = hashSecretToken(resetCode);
+    await db.updateUser(user._id, {
+      resetPasswordToken: tokenHash,
+      resetPasswordExpires: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    });
+
+    const emailRes = await sendPasswordResetEmail({
+      to: user.email,
+      name: user.name,
+      code: resetCode,
+    });
+
+    if (!emailRes.success && process.env.NODE_ENV === 'production') {
+      res.status(502).json({
+        success: false,
+        error: 'Unable to dispatch password reset email right now. Please try again later.',
+      });
+      return;
+    }
+
+    res.json({
+      success: true,
+      message: 'If this email is registered, a 6-digit password reset code has been sent.',
+    });
+  } catch (err) {
+    console.error('[Auth] forgotPassword error:', err);
+    res.status(500).json({ success: false, error: 'Failed to process password reset request.' });
   }
-
-  const user = await db.findUserByEmail(email);
-  if (!user) {
-    res.json({ success: true, message: 'If this email is registered, a password reset link has been dispatched.' });
-    return;
-  }
-
-  const resetToken = generateToken();
-  await db.updateUser(user._id, {
-    resetPasswordToken: resetToken,
-    resetPasswordExpires: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-  });
-
-  res.json({
-    success: true,
-    message: 'Password reset link sent to your university email.',
-    resetTokenPreview: resetToken,
-  });
 }
 
 export async function resetPassword(req: Request, res: Response): Promise<void> {
-  const { token, newPassword } = req.body;
+  try {
+    const { token, newPassword } = req.body;
 
-  if (!token || !newPassword || newPassword.length < 6) {
-    res.status(400).json({ success: false, error: 'Valid reset token and new password (min 6 chars) are required.' });
-    return;
+    if (!token || typeof token !== 'string' || !newPassword || typeof newPassword !== 'string' || newPassword.length < 6) {
+      res.status(400).json({ success: false, error: 'Valid reset code and new password (min 6 chars) are required.' });
+      return;
+    }
+
+    const cleanToken = token.trim();
+    const user = await db.findUserByResetToken(hashSecretToken(cleanToken));
+
+    if (!user || !user.resetPasswordExpires) {
+      res.status(400).json({ success: false, error: 'Invalid or expired password reset code.' });
+      return;
+    }
+
+    if (Date.now() > new Date(user.resetPasswordExpires).getTime()) {
+      await db.updateUser(user._id, {
+        resetPasswordToken: undefined,
+        resetPasswordExpires: undefined,
+      });
+      res.status(400).json({ success: false, error: 'Password reset code has expired. Please request a new one.' });
+      return;
+    }
+
+    const { hash, salt } = hashPassword(newPassword);
+    await db.updateUser(user._id, {
+      passwordHash: hash,
+      salt,
+      resetPasswordToken: undefined,
+      resetPasswordExpires: undefined,
+    });
+
+    res.json({ success: true, message: 'Password has been updated. You may now log in with your new credentials.' });
+  } catch (err) {
+    console.error('[Auth] resetPassword error:', err);
+    res.status(500).json({ success: false, error: 'Failed to reset password.' });
   }
-
-  const allUsers = await db.getAllUsers();
-  const user = allUsers.find((u) => u.resetPasswordToken === token);
-
-  if (!user) {
-    res.status(400).json({ success: false, error: 'Invalid or expired password reset token.' });
-    return;
-  }
-
-  const { hash, salt } = hashPassword(newPassword);
-  await db.updateUser(user._id, {
-    passwordHash: hash,
-    salt,
-    resetPasswordToken: undefined,
-    resetPasswordExpires: undefined,
-  });
-
-  res.json({ success: true, message: 'Password has been updated. You may now log in with your new credentials.' });
 }

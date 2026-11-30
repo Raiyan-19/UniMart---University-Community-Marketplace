@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import crypto from 'node:crypto';
 import { db } from '../db/store';
 import { IReviewDocument } from '../db/schema';
 import { Review } from '../../src/types';
@@ -56,8 +57,9 @@ export async function createReview(req: Request, res: Response): Promise<void> {
     }
 
     const { targetUserId, transactionId, productId, rating, comment } = req.body;
-    if (!targetUserId || !rating || !comment) {
-      res.status(400).json({ success: false, error: 'Target user, rating (1-5), and comment are required.' });
+    const numericRating = Number(rating);
+    if (!targetUserId || !Number.isFinite(numericRating) || numericRating < 1 || numericRating > 5 || !comment || !comment.trim()) {
+      res.status(400).json({ success: false, error: 'Target user, valid rating (1-5), and comment are required.' });
       return;
     }
 
@@ -66,13 +68,25 @@ export async function createReview(req: Request, res: Response): Promise<void> {
       return;
     }
 
+    const targetUser = await db.findUserById(targetUserId);
+    if (!targetUser) {
+      res.status(404).json({ success: false, error: 'Target user does not exist.' });
+      return;
+    }
+
+    const hasCompletedTx = await db.hasCompletedTransactionBetween(reviewerId, targetUserId);
+    if (!hasCompletedTx) {
+      res.status(403).json({ success: false, error: 'You can only review peers after completing an accepted transaction with them.' });
+      return;
+    }
+
     const newRev: IReviewDocument = {
-      _id: `rev-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      _id: `rev-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       reviewerId,
       targetUserId,
       transactionId,
       productId,
-      rating: Math.min(5, Math.max(1, Number(rating))),
+      rating: Math.round(numericRating),
       comment: comment.trim(),
       createdAt: new Date().toISOString(),
     };
@@ -81,7 +95,7 @@ export async function createReview(req: Request, res: Response): Promise<void> {
 
     const reviewer = await db.findUserById(reviewerId);
     await db.createNotification({
-      _id: `notif-${Date.now()}`,
+      _id: `notif-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       userId: targetUserId,
       type: 'review',
       title: 'You received a new review! 🌟',
