@@ -40,13 +40,14 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
 // Gzip compression for API JSON and text/JS/CSS responses
 app.use((req: Request, res: Response, next: NextFunction) => {
   const acceptEncoding = req.headers['accept-encoding'] || '';
-  if (req.method === 'HEAD' || !acceptEncoding.includes('gzip')) {
+  if (req.method === 'HEAD' || req.headers.range || !acceptEncoding.includes('gzip')) {
     next();
     return;
   }
 
   const origWrite = res.write.bind(res);
   const origEnd = res.end.bind(res);
+  const origWriteHead = res.writeHead.bind(res);
   let gzipStream: zlib.Gzip | null = null;
   let decided = false;
 
@@ -57,19 +58,50 @@ app.use((req: Request, res: Response, next: NextFunction) => {
       return;
     }
     const contentType = String(res.getHeader('Content-Type') || '');
-    if (!/^(application\/json|application\/javascript|text\/|image\/svg\+xml)/i.test(contentType)) {
+    if (!/^(application\/json|application\/javascript|text\/javascript|text\/|image\/svg\+xml)/i.test(contentType)) {
       return;
     }
     res.removeHeader('Content-Length');
+    res.removeHeader('Accept-Ranges');
     res.setHeader('Content-Encoding', 'gzip');
     res.setHeader('Vary', 'Accept-Encoding');
     gzipStream = zlib.createGzip({ level: 6 });
     gzipStream.on('data', (chunk: Buffer) => {
       origWrite(chunk);
     });
+    gzipStream.on('drain', () => {
+      res.emit('drain');
+    });
     gzipStream.on('end', () => {
       origEnd();
     });
+    gzipStream.on('error', () => {
+      if (!res.writableEnded) {
+        origEnd();
+      }
+    });
+  };
+
+  res.on('close', () => {
+    if (gzipStream && !gzipStream.destroyed) {
+      gzipStream.destroy();
+    }
+  });
+
+  (res as any).writeHead = (statusCode: number, reasonOrHeaders?: any, maybeHeaders?: any) => {
+    const headersObj = typeof reasonOrHeaders === 'object' ? reasonOrHeaders : maybeHeaders;
+    if (headersObj && typeof headersObj === 'object') {
+      for (const [key, value] of Object.entries(headersObj)) {
+        if (value !== undefined) {
+          res.setHeader(key, value as any);
+        }
+      }
+    }
+    res.statusCode = statusCode;
+    initCompression();
+    return typeof reasonOrHeaders === 'string'
+      ? origWriteHead(statusCode, reasonOrHeaders)
+      : origWriteHead(statusCode);
   };
 
   (res as any).write = (chunk: any, encoding?: any, cb?: any) => {
@@ -81,12 +113,27 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   };
 
   (res as any).end = (chunk?: any, encoding?: any, cb?: any) => {
+    let data = chunk;
+    let enc = encoding;
+    let callback = cb;
+    if (typeof data === 'function') {
+      callback = data;
+      data = undefined;
+      enc = undefined;
+    } else if (typeof enc === 'function') {
+      callback = enc;
+      enc = undefined;
+    }
+
     initCompression();
     if (gzipStream) {
-      if (chunk !== undefined) {
-        gzipStream.end(chunk, encoding, cb);
+      if (callback) {
+        res.once('finish', callback);
+      }
+      if (data !== undefined) {
+        gzipStream.end(data, enc);
       } else {
-        gzipStream.end(cb);
+        gzipStream.end();
       }
       return res;
     }
