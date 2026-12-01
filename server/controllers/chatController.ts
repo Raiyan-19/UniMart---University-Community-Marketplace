@@ -27,8 +27,8 @@ async function formatConversation(doc: IConversationDocument, currentUserId: str
     otherUserRole: otherUser?.role || 'student',
     otherUserUniversity: otherUniv?.shortName || 'Campus',
     lastMessage: doc.lastMessage,
-    lastMessageAt: doc.lastMessageAt || doc.lastMessageTimestamp || doc.updatedAt,
-    unreadCount: (doc.unreadCount?.[currentUserId] ?? doc.unreadCountByUser?.[currentUserId]) || 0,
+    lastMessageAt: doc.lastMessageAt || doc.updatedAt,
+    unreadCount: doc.unreadCount?.[currentUserId] || 0,
   };
 }
 
@@ -75,10 +75,11 @@ export async function getConversationMessages(req: Request, res: Response): Prom
       conversationId: m.conversationId,
       senderId: m.senderId,
       receiverId: m.receiverId,
-      text: m.text || m.content || '',
-      content: m.content || m.text || '',
+      text: m.content || '',
+      content: m.content || '',
       isOffer: m.isOffer,
       offerAmount: m.offerAmount,
+      image: m.image,
       isRead: m.isRead,
       createdAt: m.createdAt,
     } as ChatMessage));
@@ -103,7 +104,7 @@ export async function sendMessage(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    if (!text || !text.trim()) {
+    if (typeof text !== 'string' || !text.trim()) {
       res.status(400).json({ success: false, error: 'Message cannot be empty.' });
       return;
     }
@@ -115,14 +116,14 @@ export async function sendMessage(req: Request, res: Response): Promise<void> {
     }
 
     const receiverId = conv.participantIds.find((pid) => pid !== senderId) || '';
+    const cleanText = text.trim();
 
     const newMsg = await db.createMessage({
-      _id: `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      _id: `msg-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       conversationId: id,
       senderId,
       receiverId,
-      content: text.trim(),
-      text: text.trim(),
+      content: cleanText,
       createdAt: new Date().toISOString(),
     });
 
@@ -133,10 +134,11 @@ export async function sendMessage(req: Request, res: Response): Promise<void> {
         conversationId: newMsg.conversationId,
         senderId: newMsg.senderId,
         receiverId: newMsg.receiverId,
-        text: newMsg.text || newMsg.content || '',
-        content: newMsg.content || newMsg.text || '',
+        text: newMsg.content || '',
+        content: newMsg.content || '',
         isOffer: newMsg.isOffer,
         offerAmount: newMsg.offerAmount,
+        image: newMsg.image,
         isRead: newMsg.isRead,
         createdAt: newMsg.createdAt,
       },
@@ -193,21 +195,18 @@ export async function startConversationForProduct(req: Request, res: Response): 
       targetOwnerId = prod.sellerId;
     }
 
+    const cleanInitial = typeof initialMessage === 'string' && initialMessage.trim() ? initialMessage.trim() : '';
+
     let conv = await db.findConversation(threadKey, buyerId, targetOwnerId);
     if (!conv) {
       conv = await db.createConversation({
         _id: `conv-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
         productId: threadKey,
         participantIds: [buyerId, targetOwnerId],
-        lastMessage: initialMessage || 'Started a conversation.',
-        lastMessageTimestamp: new Date().toISOString(),
+        lastMessage: cleanInitial || 'Started a conversation.',
         lastMessageAt: new Date().toISOString(),
-        unreadCountByUser: {
-          [targetOwnerId]: initialMessage && initialMessage.trim() ? 0 : 1,
-          [buyerId]: 0,
-        },
         unreadCount: {
-          [targetOwnerId]: initialMessage && initialMessage.trim() ? 0 : 1,
+          [targetOwnerId]: 0,
           [buyerId]: 0,
         },
         createdAt: new Date().toISOString(),
@@ -215,14 +214,13 @@ export async function startConversationForProduct(req: Request, res: Response): 
       });
     }
 
-    if (initialMessage && initialMessage.trim()) {
+    if (cleanInitial) {
       await db.createMessage({
         _id: `msg-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
         conversationId: conv._id,
         senderId: buyerId,
         receiverId: targetOwnerId,
-        content: initialMessage.trim(),
-        text: initialMessage.trim(),
+        content: cleanInitial,
         createdAt: new Date().toISOString(),
       });
       conv = (await db.getConversationById(conv._id)) || conv;

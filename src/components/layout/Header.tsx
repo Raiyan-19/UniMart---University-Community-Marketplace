@@ -441,8 +441,8 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <Bell className="w-4 h-4 sm:w-5 sm:h-5" />
               {unreadNotificationsCount > 0 && (
-                <span className="absolute top-1 sm:top-1.5 right-1 sm:right-1.5 w-4 h-4 bg-rose-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center ring-2 ring-white">
-                  {unreadNotificationsCount}
+                <span className="absolute top-1 sm:top-1.5 right-1 sm:right-1.5 min-w-[16px] h-4 px-1 bg-rose-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center ring-2 ring-white">
+                  {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
                 </span>
               )}
             </button>

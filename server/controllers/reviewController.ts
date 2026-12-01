@@ -5,7 +5,7 @@ import { IReviewDocument } from '../db/schema';
 import { Review } from '../../src/types';
 
 async function formatReview(doc: IReviewDocument): Promise<Review> {
-  const targetId = doc.targetUserId || doc.sellerId || '';
+  const targetId = doc.targetUserId;
   const [reviewer, target, prod] = await Promise.all([
     db.findUserById(doc.reviewerId),
     targetId ? db.findUserById(targetId) : Promise.resolve(undefined),
@@ -58,7 +58,15 @@ export async function createReview(req: Request, res: Response): Promise<void> {
 
     const { targetUserId, transactionId, productId, rating, comment } = req.body;
     const numericRating = Number(rating);
-    if (!targetUserId || !Number.isFinite(numericRating) || numericRating < 1 || numericRating > 5 || !comment || !comment.trim()) {
+    if (
+      typeof targetUserId !== 'string' ||
+      !targetUserId.trim() ||
+      !Number.isFinite(numericRating) ||
+      numericRating < 1 ||
+      numericRating > 5 ||
+      typeof comment !== 'string' ||
+      !comment.trim()
+    ) {
       res.status(400).json({ success: false, error: 'Target user, valid rating (1-5), and comment are required.' });
       return;
     }
@@ -80,12 +88,20 @@ export async function createReview(req: Request, res: Response): Promise<void> {
       return;
     }
 
+    const cleanTxId = typeof transactionId === 'string' && transactionId.trim() ? transactionId.trim() : undefined;
+    const cleanProdId = typeof productId === 'string' && productId.trim() ? productId.trim() : undefined;
+    const isDuplicate = await db.hasDuplicateReview(reviewerId, targetUserId, cleanTxId, cleanProdId);
+    if (isDuplicate) {
+      res.status(409).json({ success: false, error: 'You have already submitted a review for this transaction.' });
+      return;
+    }
+
     const newRev: IReviewDocument = {
       _id: `rev-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       reviewerId,
       targetUserId,
-      transactionId,
-      productId,
+      transactionId: cleanTxId,
+      productId: cleanProdId,
       rating: Math.round(numericRating),
       comment: comment.trim(),
       createdAt: new Date().toISOString(),

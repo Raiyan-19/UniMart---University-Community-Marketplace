@@ -42,11 +42,7 @@ export function hashSecretToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-export function generateToken(): string {
-  return crypto.randomBytes(32).toString('hex');
-}
-
-export function generateOTP(): string {
+export function generateResetCode(): string {
   return crypto.randomInt(100000, 1000000).toString();
 }
 
@@ -67,9 +63,6 @@ function toUserDoc(u: any): IUserDocument {
     studentId: u.studentId ?? undefined,
     designation: u.designation ?? undefined,
     currentSemester: u.currentSemester ?? undefined,
-    isEmailVerified: u.isEmailVerified,
-    emailVerificationToken: u.emailVerificationToken ?? undefined,
-    emailVerificationExpires: u.emailVerificationExpires ? u.emailVerificationExpires.toISOString() : undefined,
     resetPasswordToken: u.resetPasswordToken ?? undefined,
     resetPasswordExpires: u.resetPasswordExpires ? u.resetPasswordExpires.toISOString() : undefined,
     isVerified: u.isVerified,
@@ -177,9 +170,7 @@ function toConversationDoc(c: any): IConversationDocument {
     participantIds: c.participantIds || [],
     lastMessage: c.lastMessage ?? undefined,
     lastMessageAt: c.lastMessageAt ? c.lastMessageAt.toISOString() : undefined,
-    lastMessageTimestamp: c.lastMessageAt ? c.lastMessageAt.toISOString() : undefined,
     unreadCount: unread,
-    unreadCountByUser: unread,
     createdAt: c.createdAt.toISOString(),
     updatedAt: c.updatedAt.toISOString(),
   };
@@ -192,7 +183,6 @@ function toMessageDoc(m: any): IMessageDocument {
     senderId: m.senderId,
     receiverId: m.receiverId,
     content: m.content,
-    text: m.content,
     isOffer: m.isOffer,
     offerAmount: m.offerAmount ?? undefined,
     image: m.image ?? undefined,
@@ -211,7 +201,6 @@ function toReportDoc(r: any): IReportDocument {
     details: r.details ?? undefined,
     status: r.status as IReportDocument['status'],
     resolutionNotes: r.resolutionNotes ?? undefined,
-    adminNotes: r.resolutionNotes ?? undefined,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -328,14 +317,71 @@ class DatabaseStore {
     return u ? toUserDoc(u) : undefined;
   }
 
-  public async findUserByResetToken(tokenHash: string): Promise<IUserDocument | undefined> {
-    const u = await prisma.user.findFirst({ where: { resetPasswordToken: tokenHash } });
+  public async findUserByResetToken(tokenHash: string, email?: string): Promise<IUserDocument | undefined> {
+    const where: any = { resetPasswordToken: tokenHash };
+    if (email && email.trim()) {
+      where.email = email.trim().toLowerCase();
+    }
+    const u = await prisma.user.findFirst({ where });
     return u ? toUserDoc(u) : undefined;
   }
 
   public async getAllUsers(): Promise<IUserDocument[]> {
     const list = await prisma.user.findMany({ orderBy: { createdAt: 'desc' } });
     return list.map(toUserDoc);
+  }
+
+  public async getAdminDashboardStats(): Promise<{
+    totalUsers: number;
+    totalStudents: number;
+    totalTeachers: number;
+    totalAdmins: number;
+    totalUniversities: number;
+    totalDepartments: number;
+    pendingVerifications: number;
+    activeListings: number;
+    completedDeals: number;
+    totalOffers: number;
+    pendingReports: number;
+  }> {
+    const [
+      totalUsers,
+      totalStudents,
+      totalTeachers,
+      totalAdmins,
+      totalUniversities,
+      totalDepartments,
+      pendingVerifications,
+      activeListings,
+      completedDeals,
+      totalOffers,
+      pendingReports,
+    ] = await prisma.$transaction([
+      prisma.user.count(),
+      prisma.user.count({ where: { role: 'student' } }),
+      prisma.user.count({ where: { role: 'teacher' } }),
+      prisma.user.count({ where: { role: 'admin' } }),
+      prisma.university.count(),
+      prisma.department.count(),
+      prisma.user.count({ where: { isVerified: false } }),
+      prisma.product.count({ where: { status: 'active' } }),
+      prisma.transaction.count(),
+      prisma.offer.count(),
+      prisma.report.count({ where: { status: 'PENDING' } }),
+    ]);
+    return {
+      totalUsers,
+      totalStudents,
+      totalTeachers,
+      totalAdmins,
+      totalUniversities,
+      totalDepartments,
+      pendingVerifications,
+      activeListings,
+      completedDeals,
+      totalOffers,
+      pendingReports,
+    };
   }
 
   public async createUser(user: IUserDocument): Promise<IUserDocument> {
@@ -355,9 +401,6 @@ class DatabaseStore {
         studentId: user.studentId,
         designation: user.designation,
         currentSemester: user.currentSemester,
-        isEmailVerified: user.isEmailVerified,
-        emailVerificationToken: user.emailVerificationToken,
-        emailVerificationExpires: user.emailVerificationExpires ? new Date(user.emailVerificationExpires) : null,
         resetPasswordToken: user.resetPasswordToken,
         resetPasswordExpires: user.resetPasswordExpires ? new Date(user.resetPasswordExpires) : null,
         isVerified: user.isVerified,
@@ -373,14 +416,6 @@ class DatabaseStore {
       delete data._id;
       delete data.createdAt;
       delete data.updatedAt;
-      if ('emailVerificationToken' in updates && updates.emailVerificationToken === undefined) {
-        data.emailVerificationToken = null;
-      }
-      if ('emailVerificationExpires' in updates) {
-        data.emailVerificationExpires = updates.emailVerificationExpires
-          ? new Date(updates.emailVerificationExpires)
-          : null;
-      }
       if ('resetPasswordToken' in updates && updates.resetPasswordToken === undefined) {
         data.resetPasswordToken = null;
       }
@@ -392,8 +427,9 @@ class DatabaseStore {
 
       const updated = await prisma.user.update({ where: { id }, data });
       return toUserDoc(updated);
-    } catch {
-      return undefined;
+    } catch (err: any) {
+      if (err?.code === 'P2025') return undefined;
+      throw err;
     }
   }
 
@@ -450,8 +486,9 @@ class DatabaseStore {
       });
       delete this.metaCache.universities;
       return toUniversityDoc(updated);
-    } catch {
-      return undefined;
+    } catch (err: any) {
+      if (err?.code === 'P2025') return undefined;
+      throw err;
     }
   }
 
@@ -461,9 +498,24 @@ class DatabaseStore {
       delete this.metaCache.universities;
       delete this.metaCache.departments;
       return true;
-    } catch {
-      return false;
+    } catch (err: any) {
+      if (err?.code === 'P2025' || err?.code === 'P2003') return false;
+      throw err;
     }
+  }
+
+  public async findUniversityDuplicate(shortName: string, domain: string, excludeId?: string): Promise<boolean> {
+    const existing = await prisma.university.findFirst({
+      where: {
+        ...(excludeId ? { id: { not: excludeId } } : {}),
+        OR: [
+          { shortName: { equals: shortName.trim(), mode: 'insensitive' } },
+          { domain: { equals: domain.trim(), mode: 'insensitive' } },
+        ],
+      },
+      select: { id: true },
+    });
+    return Boolean(existing);
   }
 
   public async getAllDepartments(): Promise<IDepartmentDocument[]> {
@@ -510,8 +562,9 @@ class DatabaseStore {
       const updated = await prisma.department.update({ where: { id }, data });
       delete this.metaCache.departments;
       return toDepartmentDoc(updated);
-    } catch {
-      return undefined;
+    } catch (err: any) {
+      if (err?.code === 'P2025') return undefined;
+      throw err;
     }
   }
 
@@ -521,8 +574,9 @@ class DatabaseStore {
       delete this.metaCache.departments;
       delete this.metaCache.universities;
       return true;
-    } catch {
-      return false;
+    } catch (err: any) {
+      if (err?.code === 'P2025' || err?.code === 'P2003') return false;
+      throw err;
     }
   }
 
@@ -557,7 +611,14 @@ class DatabaseStore {
       where.departmentId = filters.departmentId;
     }
     if (filters.condition && filters.condition !== 'all') {
-      where.condition = filters.condition;
+      const condMap: Record<string, string[]> = {
+        New: ['New', 'Brand New'],
+        'Brand New': ['New', 'Brand New'],
+        Used: ['Used', 'Fair Condition'],
+        'Fair Condition': ['Used', 'Fair Condition'],
+      };
+      const matched = condMap[filters.condition];
+      where.condition = matched ? { in: matched } : filters.condition;
     }
     if (filters.sellerType && filters.sellerType !== 'all') {
       where.sellerType = filters.sellerType;
@@ -643,7 +704,6 @@ class DatabaseStore {
     const seen = new Set<string>();
     let messages = 0;
     for (const c of convs) {
-      if (c.id.startsWith('conv-test-') || c.id.startsWith('conv-sec-test-')) continue;
       const otherId = c.participantIds.find((id) => id !== userId) || '';
       const key = `${c.productId}_${otherId}`;
       if (!seen.has(key)) {
@@ -692,7 +752,10 @@ class DatabaseStore {
     return toProductDoc(created);
   }
 
-  public async updateProduct(id: string, updates: Partial<IProductDocument>): Promise<IProductDocument | undefined> {
+  public async updateProduct(
+    id: string,
+    updates: Omit<Partial<IProductDocument>, 'originalPrice'> & { originalPrice?: number | null }
+  ): Promise<IProductDocument | undefined> {
     try {
       const data: any = { ...updates };
       delete data._id;
@@ -700,8 +763,9 @@ class DatabaseStore {
       delete data.updatedAt;
       const updated = await prisma.product.update({ where: { id }, data });
       return toProductDoc(updated);
-    } catch {
-      return undefined;
+    } catch (err: any) {
+      if (err?.code === 'P2025') return undefined;
+      throw err;
     }
   }
 
@@ -709,8 +773,9 @@ class DatabaseStore {
     try {
       await prisma.product.delete({ where: { id } });
       return true;
-    } catch {
-      return false;
+    } catch (err: any) {
+      if (err?.code === 'P2025') return false;
+      throw err;
     }
   }
 
@@ -771,7 +836,7 @@ class DatabaseStore {
 
       const count = await tx.wishlist.count({ where: { userId } });
       return { isSaved, count, saves: updatedSaves };
-    });
+    }, { maxWait: 10000, timeout: 15000 });
   }
 
   // Offers & Transactions
@@ -794,7 +859,7 @@ class DatabaseStore {
           buyerId: offer.buyerId,
           sellerId: offer.sellerId,
           amount: offer.amount,
-          notes: offer.notes ?? offer.message ?? null,
+          notes: offer.notes ?? null,
           status: offer.status,
         },
       });
@@ -803,38 +868,67 @@ class DatabaseStore {
 
       await tx.notification.create({
         data: {
-          id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          id: `notif-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
           userId: offer.sellerId,
           type: 'offer',
           title: `New Offer Received: ৳ ${offer.amount.toLocaleString()}`,
           message: `${buyer?.name || 'A buyer'} made an offer of ৳ ${offer.amount.toLocaleString()} for "${prod?.title || 'your item'}".`,
           isRead: false,
+          link: `/product/${offer.productId}`,
         },
       });
       return row;
-    });
+    }, { maxWait: 10000, timeout: 15000 });
     return toOfferDoc(created);
   }
 
   public async updateOfferStatus(offerId: string, status: IOfferDocument['status']): Promise<IOfferDocument | undefined> {
-    const existing = await prisma.offer.findUnique({ where: { id: offerId } });
-    if (!existing || existing.status !== 'PENDING') return undefined;
-
     const updated = await prisma.$transaction(async (tx) => {
-      const prod = await tx.product.findUnique({ where: { id: existing.productId } });
+      // Atomic conditional update prevents concurrent accept/reject/cancel races
+      const claimed = await tx.offer.updateMany({
+        where: { id: offerId, status: 'PENDING' },
+        data: { status },
+      });
+      if (claimed.count === 0) return null;
+
+      const row = await tx.offer.findUnique({ where: { id: offerId } });
+      if (!row) return null;
+
+      const prod = await tx.product.findUnique({ where: { id: row.productId } });
       if (status === 'ACCEPTED' && prod?.status === 'sold') {
         throw new Error('PRODUCT_ALREADY_SOLD');
       }
-
-      const row = await tx.offer.update({
-        where: { id: offerId },
-        data: { status },
-      });
 
       if (status === 'ACCEPTED') {
         if (prod) {
           await tx.product.update({ where: { id: prod.id }, data: { status: 'sold' } });
         }
+        // Expire any other competing pending offers on this sold product
+        const competing = await tx.offer.findMany({
+          where: { productId: row.productId, id: { not: row.id }, status: 'PENDING' },
+          select: { id: true, buyerId: true },
+        });
+        if (competing.length > 0) {
+          await tx.offer.updateMany({
+            where: { id: { in: competing.map((c) => c.id) }, status: 'PENDING' },
+            data: { status: 'EXPIRED' },
+          });
+          await Promise.all(
+            competing.map((c) =>
+              tx.notification.create({
+                data: {
+                  id: `notif-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+                  userId: c.buyerId,
+                  type: 'offer',
+                  title: 'Offer Expired',
+                  message: `"${prod?.title || 'The item'}" was sold to another buyer.`,
+                  isRead: false,
+                },
+              })
+            )
+          );
+        }
+
         await tx.transaction.upsert({
           where: { offerId: row.id },
           update: { agreedPrice: row.amount, status: 'COMPLETED' },
@@ -872,9 +966,9 @@ class DatabaseStore {
       }
 
       return row;
-    });
+    }, { maxWait: 10000, timeout: 15000 });
 
-    return toOfferDoc(updated);
+    return updated ? toOfferDoc(updated) : undefined;
   }
 
   public async getTransactions(): Promise<ITransactionDocument[]> {
@@ -901,6 +995,21 @@ class DatabaseStore {
     return list.map(toReviewDoc);
   }
 
+  public async hasDuplicateReview(reviewerId: string, targetUserId: string, transactionId?: string, productId?: string): Promise<boolean> {
+    if (transactionId) {
+      const count = await prisma.review.count({ where: { reviewerId, transactionId } });
+      if (count > 0) return true;
+    }
+    const count = await prisma.review.count({
+      where: {
+        reviewerId,
+        targetUserId,
+        ...(productId ? { productId } : {}),
+      },
+    });
+    return count > 0;
+  }
+
   public async createReview(review: IReviewDocument): Promise<IReviewDocument> {
     const created = await prisma.review.create({
       data: {
@@ -908,7 +1017,7 @@ class DatabaseStore {
         transactionId: review.transactionId ?? null,
         productId: review.productId ?? null,
         reviewerId: review.reviewerId,
-        targetUserId: review.targetUserId || review.sellerId || '',
+        targetUserId: review.targetUserId,
         rating: review.rating,
         comment: review.comment,
       },
@@ -924,7 +1033,6 @@ class DatabaseStore {
     });
     const seen = new Set<string>();
     return valid
-      .filter((c) => !c.id.startsWith('conv-test-') && !c.id.startsWith('conv-sec-test-'))
       .filter((c) => {
         const otherId = c.participantIds.find((id) => id !== userId) || '';
         const key = `${c.productId}_${otherId}`;
@@ -953,7 +1061,7 @@ class DatabaseStore {
         participantIds: conv.participantIds,
         lastMessage: conv.lastMessage ?? null,
         lastMessageAt: conv.lastMessageAt ? new Date(conv.lastMessageAt) : new Date(),
-        unreadCount: (conv.unreadCountByUser || conv.unreadCount || {}) as any,
+        unreadCount: (conv.unreadCount || {}) as any,
       },
     });
     return toConversationDoc(created);
@@ -967,7 +1075,7 @@ class DatabaseStore {
     return list.map(toMessageDoc);
   }
 
-  public async createMessage(msg: IMessageDocument): Promise<IMessageDocument> {
+  public async createMessage(msg: IMessageDocument, options?: { skipNotification?: boolean }): Promise<IMessageDocument> {
     const created = await prisma.$transaction(async (tx) => {
       const row = await tx.message.create({
         data: {
@@ -975,7 +1083,7 @@ class DatabaseStore {
           conversationId: msg.conversationId,
           senderId: msg.senderId,
           receiverId: msg.receiverId,
-          content: msg.content || msg.text || '',
+          content: msg.content || '',
           isOffer: !!msg.isOffer,
           offerAmount: msg.offerAmount ?? null,
           image: msg.image ?? null,
@@ -990,27 +1098,29 @@ class DatabaseStore {
         await tx.conversation.update({
           where: { id: conv.id },
           data: {
-            lastMessage: msg.content || msg.text || '',
+            lastMessage: msg.content || '',
             lastMessageAt: row.createdAt,
             unreadCount: unread,
           },
         });
       }
 
-      const sender = await tx.user.findUnique({ where: { id: msg.senderId } });
-      await tx.notification.create({
-        data: {
-          id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          userId: msg.receiverId,
-          type: 'message',
-          title: `New message from ${sender?.name || 'Peer'}`,
-          message: msg.content || msg.text || 'You received a new campus message',
-          isRead: false,
-        },
-      });
+      if (!options?.skipNotification) {
+        const sender = await tx.user.findUnique({ where: { id: msg.senderId } });
+        await tx.notification.create({
+          data: {
+            id: `notif-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+            userId: msg.receiverId,
+            type: 'message',
+            title: `New message from ${sender?.name || 'Peer'}`,
+            message: msg.content || 'You received a new campus message',
+            isRead: false,
+          },
+        });
+      }
 
       return row;
-    });
+    }, { maxWait: 10000, timeout: 15000 });
     return toMessageDoc(created);
   }
 
@@ -1042,10 +1152,6 @@ class DatabaseStore {
     return list.map(toReportDoc);
   }
 
-  public async getReports(): Promise<IReportDocument[]> {
-    return this.getAllReports();
-  }
-
   public async createReport(report: IReportDocument): Promise<IReportDocument> {
     const created = await prisma.report.create({
       data: {
@@ -1054,7 +1160,7 @@ class DatabaseStore {
         targetType: report.targetType,
         targetId: report.targetId,
         reason: report.reason,
-        details: report.details ?? report.description ?? '',
+        details: report.details ?? '',
         status: report.status,
       },
     });
@@ -1075,8 +1181,9 @@ class DatabaseStore {
         },
       });
       return toReportDoc(updated);
-    } catch {
-      return undefined;
+    } catch (err: any) {
+      if (err?.code === 'P2025') return undefined;
+      throw err;
     }
   }
 
@@ -1194,8 +1301,9 @@ class DatabaseStore {
       delete data.createdAt;
       const updated = await prisma.graduationSale.update({ where: { id }, data });
       return toGraduationSaleDoc(updated);
-    } catch {
-      return null;
+    } catch (err: any) {
+      if (err?.code === 'P2025') return null;
+      throw err;
     }
   }
 
@@ -1203,8 +1311,9 @@ class DatabaseStore {
     try {
       await prisma.graduationSale.delete({ where: { id } });
       return true;
-    } catch {
-      return false;
+    } catch (err: any) {
+      if (err?.code === 'P2025') return false;
+      throw err;
     }
   }
 
@@ -1243,8 +1352,9 @@ class DatabaseStore {
       const updated = await prisma.guide.update({ where: { id }, data });
       delete this.metaCache.guides;
       return toGuideDoc(updated);
-    } catch {
-      return undefined;
+    } catch (err: any) {
+      if (err?.code === 'P2025') return undefined;
+      throw err;
     }
   }
 
@@ -1253,8 +1363,9 @@ class DatabaseStore {
       await prisma.guide.delete({ where: { id } });
       delete this.metaCache.guides;
       return true;
-    } catch {
-      return false;
+    } catch (err: any) {
+      if (err?.code === 'P2025') return false;
+      throw err;
     }
   }
 

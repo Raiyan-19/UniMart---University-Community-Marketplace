@@ -110,9 +110,10 @@ export const AdminDashboard: React.FC = () => {
 
   // Filters: Listings Hub
   const [listingSearch, setListingSearch] = useState('');
+  const [debouncedListingSearch, setDebouncedListingSearch] = useState('');
+  const [debouncedUserSearch, setDebouncedUserSearch] = useState('');
   const [listingStatusFilter, setListingStatusFilter] = useState<string>('all');
   const [listingUnivFilter, setListingUnivFilter] = useState<string>('all');
-  const listingCategoryFilter: string = 'all';
   const [selectedListingForPreview, setSelectedListingForPreview] = useState<Product | null>(null);
 
   // University Modal State
@@ -136,7 +137,6 @@ export const AdminDashboard: React.FC = () => {
 
   // Moderation / Reports State
   const [reportStatusFilter, setReportStatusFilter] = useState<'ALL' | 'PENDING' | 'RESOLVED' | 'DISMISSED'>('ALL');
-  const reportTypeFilter: 'ALL' | 'listing' | 'user' | 'service' | 'system' = 'ALL';
   const [selectedReport, setSelectedReport] = useState<ReportItem | null>(null);
   const [resolutionNotes, setResolutionNotes] = useState('');
   const [isResolvingReport, setIsResolvingReport] = useState(false);
@@ -184,12 +184,23 @@ export const AdminDashboard: React.FC = () => {
     }
   }, []);
 
+  // Debounce user & listing search queries
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedUserSearch(userSearch), 300);
+    return () => clearTimeout(t);
+  }, [userSearch]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedListingSearch(listingSearch), 300);
+    return () => clearTimeout(t);
+  }, [listingSearch]);
+
   // 2. Load Users
   const loadUsers = useCallback(async () => {
     try {
       setIsLoading(true);
       const res = await adminApi.getAllUsers({
-        search: userSearch,
+        search: debouncedUserSearch,
         role: roleFilter,
         universityId: univFilter,
       });
@@ -201,17 +212,16 @@ export const AdminDashboard: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [userSearch, roleFilter, univFilter, error]);
+  }, [debouncedUserSearch, roleFilter, univFilter, error]);
 
   // 3. Load Listings
   const loadListings = useCallback(async () => {
     try {
       setIsListingsLoading(true);
       const res = await adminApi.getAllListings({
-        search: listingSearch,
+        search: debouncedListingSearch,
         status: listingStatusFilter,
         universityId: listingUnivFilter,
-        category: listingCategoryFilter,
       });
       if (res.success && res.data) {
         setListingsList(res.data);
@@ -221,7 +231,7 @@ export const AdminDashboard: React.FC = () => {
     } finally {
       setIsListingsLoading(false);
     }
-  }, [listingSearch, listingStatusFilter, listingUnivFilter, listingCategoryFilter]);
+  }, [debouncedListingSearch, listingStatusFilter, listingUnivFilter]);
 
   // 4. Load Reports
   const loadReports = useCallback(async () => {
@@ -288,15 +298,28 @@ export const AdminDashboard: React.FC = () => {
     success('Dashboard Refreshed', 'All campus statistics and live records are up to date.');
   };
 
+  // Initial fetch of static/overview collections
   useEffect(() => {
     loadStats();
-    loadUsers();
-    loadListings();
     loadReports();
     loadServiceCategories();
     loadGuides();
     loadAuditLogs();
-  }, [loadStats, loadUsers, loadListings, loadReports, loadServiceCategories, loadGuides, loadAuditLogs]);
+  }, [loadStats, loadReports, loadServiceCategories, loadGuides, loadAuditLogs]);
+
+  // Independent filtered fetches for Users and Listings
+  useEffect(() => {
+    loadUsers();
+  }, [loadUsers]);
+
+  useEffect(() => {
+    loadListings();
+  }, [loadListings]);
+
+  // Clear stale bulk selection whenever user filters change
+  useEffect(() => {
+    setSelectedUserIds([]);
+  }, [debouncedUserSearch, roleFilter, univFilter, verificationFilter, statusFilter]);
 
   // Close modals on Escape key
   useEffect(() => {
@@ -330,7 +353,6 @@ export const AdminDashboard: React.FC = () => {
     return listingsList.filter((p) => {
       if (listingStatusFilter !== 'all' && p.status !== listingStatusFilter) return false;
       if (listingUnivFilter !== 'all' && p.universityId !== listingUnivFilter) return false;
-      if (listingCategoryFilter !== 'all' && p.category.toLowerCase() !== listingCategoryFilter.toLowerCase()) return false;
       if (listingSearch.trim()) {
         const q = listingSearch.toLowerCase();
         return (
@@ -341,7 +363,7 @@ export const AdminDashboard: React.FC = () => {
       }
       return true;
     });
-  }, [listingsList, listingStatusFilter, listingUnivFilter, listingCategoryFilter, listingSearch]);
+  }, [listingsList, listingStatusFilter, listingUnivFilter, listingSearch]);
 
   // Filtered Universities
   const filteredUniversities = useMemo(() => {
@@ -372,10 +394,9 @@ export const AdminDashboard: React.FC = () => {
   const filteredReports = useMemo(() => {
     return reportsList.filter((rep) => {
       if (reportStatusFilter !== 'ALL' && rep.status.toUpperCase() !== reportStatusFilter) return false;
-      if (reportTypeFilter !== 'ALL' && rep.targetType !== reportTypeFilter) return false;
       return true;
     });
-  }, [reportsList, reportStatusFilter, reportTypeFilter]);
+  }, [reportsList, reportStatusFilter]);
 
   // Filtered Categories
   const filteredCategories = useMemo(() => {
@@ -534,6 +555,9 @@ export const AdminDashboard: React.FC = () => {
       if (res.success) {
         success('Listing Updated', `Listing is now marked as ${nextStatus.toUpperCase()}.`);
         setListingsList((prev) => prev.map((p) => (p.id === listing.id ? { ...p, status: nextStatus as any } : p)));
+        setSelectedListingForPreview((prev) =>
+          prev && prev.id === listing.id ? { ...prev, status: nextStatus as any } : prev
+        );
         loadStats();
         loadAuditLogs();
       }
@@ -1312,7 +1336,7 @@ export const AdminDashboard: React.FC = () => {
                       <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
                         <div
                           className="bg-emerald-600 h-2.5 rounded-full transition-all duration-500"
-                          style={{ width: `${Math.max(percentage, 8)}%` }}
+                          style={{ width: `${c.count === 0 ? 0 : Math.max(percentage, 8)}%` }}
                         />
                       </div>
                     </div>
@@ -1351,7 +1375,7 @@ export const AdminDashboard: React.FC = () => {
                       <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
                         <div
                           className="bg-indigo-600 h-2.5 rounded-full transition-all duration-500"
-                          style={{ width: `${Math.max(percentage, 10)}%` }}
+                          style={{ width: `${cat.count === 0 ? 0 : Math.max(percentage, 10)}%` }}
                         />
                       </div>
                     </div>
@@ -1638,10 +1662,12 @@ export const AdminDashboard: React.FC = () => {
                       <td className="px-4 py-3.5">
                         <select
                           value={u.role}
+                          disabled={u.id === user?.id}
+                          title={u.id === user?.id ? 'You cannot change your own admin role' : 'Change member role'}
                           onChange={(e) =>
                             handleRoleChange(u.id, e.target.value as 'student' | 'teacher' | 'admin')
                           }
-                          className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200/80 border border-slate-200 focus:outline-none capitalize transition-colors cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200/80 border border-slate-200 focus:outline-none capitalize transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                         >
                           <option value="student">🎓 Student</option>
                           <option value="teacher">🧑‍🏫 Teacher</option>
@@ -1710,8 +1736,10 @@ export const AdminDashboard: React.FC = () => {
 
                           <button
                             type="button"
+                            disabled={u.id === user?.id}
+                            title={u.id === user?.id ? 'You cannot suspend your own account' : undefined}
                             onClick={() => handleToggleStatus(u)}
-                            className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-all cursor-pointer ${
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                               u.status === 'active'
                                 ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
                                 : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200'
@@ -2254,9 +2282,14 @@ export const AdminDashboard: React.FC = () => {
                     <tr key={rep.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="px-4 py-3.5 font-bold text-slate-900">{rep.reporterName || 'Anonymous Campus User'}</td>
                       <td className="px-4 py-3.5">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-slate-100 text-slate-700">
-                          {rep.targetType}
-                        </span>
+                        <div className="flex flex-col gap-0.5">
+                          <span className="px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-slate-100 text-slate-700 w-fit">
+                            {rep.targetType}
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-mono truncate max-w-[140px]" title={rep.targetTitle || rep.targetId}>
+                            {rep.targetTitle || rep.targetId}
+                          </span>
+                        </div>
                       </td>
                       <td className="px-4 py-3.5 font-semibold text-slate-800">{rep.reason}</td>
                       <td className="px-4 py-3.5 text-slate-600 max-w-xs truncate" title={rep.details}>
@@ -2383,9 +2416,11 @@ export const AdminDashboard: React.FC = () => {
                   {filteredCategories.map((cat, idx) => (
                     <tr key={cat} className="hover:bg-slate-50/70 transition-colors">
                       <td className="px-4 py-3.5 text-slate-400 font-mono text-[11px]">{idx + 1}</td>
-                      <td className="px-4 py-3.5 font-bold text-slate-900 flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
-                        <span>{cat}</span>
+                      <td className="px-4 py-3.5 font-bold text-slate-900">
+                        <div className="flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
+                          <span>{cat}</span>
+                        </div>
                       </td>
                       <td className="px-4 py-3.5">
                         <span className="px-2.5 py-0.5 text-[10px] font-bold bg-emerald-50 text-emerald-800 rounded-full border border-emerald-100">
@@ -2732,7 +2767,7 @@ export const AdminDashboard: React.FC = () => {
                 <div className="grid grid-cols-2 gap-2">
                   <div className="p-2.5 bg-emerald-50 rounded-xl border border-emerald-100 text-center">
                     <p className="text-base font-extrabold text-emerald-900">
-                      {listingsList.filter((p) => p.sellerId === selectedUserForDossier.id).length}
+                      {listingsList.filter((p) => p.sellerId === selectedUserForDossier.id && p.status === 'active').length}
                     </p>
                     <p className="text-[10px] text-emerald-700">Active Listings</p>
                   </div>
@@ -2761,8 +2796,9 @@ export const AdminDashboard: React.FC = () => {
 
                 <button
                   type="button"
+                  disabled={selectedUserForDossier.id === user?.id}
                   onClick={() => handleToggleStatus(selectedUserForDossier)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition disabled:opacity-50 disabled:cursor-not-allowed ${
                     selectedUserForDossier.status === 'active'
                       ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
                       : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200'
@@ -3076,8 +3112,13 @@ export const AdminDashboard: React.FC = () => {
                   <p className="font-bold text-slate-800 mt-0.5">{selectedReport.reporterName || 'Anonymous'}</p>
                 </div>
                 <div>
-                  <p className="text-[10px] uppercase font-bold text-slate-400">Target Type</p>
-                  <p className="font-bold text-slate-800 uppercase mt-0.5">{selectedReport.targetType}</p>
+                  <p className="text-[10px] uppercase font-bold text-slate-400">Target</p>
+                  <p className="font-bold text-slate-800 uppercase mt-0.5">
+                    {selectedReport.targetType}
+                    <span className="block font-mono text-[10px] normal-case text-slate-500">
+                      {selectedReport.targetTitle || selectedReport.targetId}
+                    </span>
+                  </p>
                 </div>
                 <div>
                   <p className="text-[10px] uppercase font-bold text-slate-400">Date Logged</p>

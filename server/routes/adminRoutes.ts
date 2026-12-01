@@ -11,7 +11,6 @@ import {
 import {
   addServiceCategory,
   deleteServiceCategory,
-  getGuides,
   createGuide,
   updateGuide,
   deleteGuide,
@@ -44,7 +43,6 @@ router.post('/service-categories', addServiceCategory);
 router.delete('/service-categories/:name', deleteServiceCategory);
 
 // Guides Management
-router.get('/guides', getGuides);
 router.post('/guides', createGuide);
 router.put('/guides/:id', updateGuide);
 router.delete('/guides/:id', deleteGuide);

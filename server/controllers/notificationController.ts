@@ -17,40 +17,52 @@ export function formatNotification(doc: any): Notification {
 }
 
 export async function getNotifications(req: Request, res: Response): Promise<void> {
-  if (!req.user) {
-    res.status(401).json({ success: false, error: 'Unauthorized' });
-    return;
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, error: 'Unauthorized' });
+      return;
+    }
+
+    const docs = await db.getNotificationsByUser(req.user._id);
+    const list = docs.map(formatNotification);
+    const unreadCount = list.filter((n) => !n.isRead).length;
+
+    res.json({
+      success: true,
+      data: list,
+      unreadCount,
+    });
+  } catch {
+    res.status(500).json({ success: false, error: 'Failed to load notifications.' });
   }
-
-  const docs = await db.getNotificationsByUser(req.user._id);
-  const list = docs.map(formatNotification);
-  const unreadCount = list.filter((n) => !n.isRead).length;
-
-  res.json({
-    success: true,
-    data: list,
-    unreadCount,
-  });
 }
 
 export async function markAsRead(req: Request, res: Response): Promise<void> {
-  if (!req.user) {
-    res.status(401).json({ success: false, error: 'Unauthorized' });
-    return;
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, error: 'Unauthorized' });
+      return;
+    }
+
+    const { id } = req.params;
+    const success = await db.markNotificationAsRead(id, req.user._id);
+
+    res.json({ success, message: success ? 'Notification marked as read.' : 'Notification not found.' });
+  } catch {
+    res.status(500).json({ success: false, error: 'Failed to update notification.' });
   }
-
-  const { id } = req.params;
-  const success = await db.markNotificationAsRead(id, req.user._id);
-
-  res.json({ success, message: success ? 'Notification marked as read.' : 'Notification not found.' });
 }
 
 export async function markAllAsRead(req: Request, res: Response): Promise<void> {
-  if (!req.user) {
-    res.status(401).json({ success: false, error: 'Unauthorized' });
-    return;
-  }
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, error: 'Unauthorized' });
+      return;
+    }
 
-  const count = await db.markAllNotificationsAsRead(req.user._id);
-  res.json({ success: true, count, message: 'All notifications marked as read.' });
+    const count = await db.markAllNotificationsAsRead(req.user._id);
+    res.json({ success: true, count, message: 'All notifications marked as read.' });
+  } catch {
+    res.status(500).json({ success: false, error: 'Failed to mark notifications as read.' });
+  }
 }

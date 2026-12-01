@@ -68,10 +68,12 @@ export async function createOffer(req: Request, res: Response): Promise<void> {
     }
 
     const { productId, amount, notes } = req.body;
-    if (!productId || typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
+    const numericAmount = Number(amount);
+    if (!productId || typeof productId !== 'string' || !Number.isFinite(numericAmount) || numericAmount <= 0) {
       res.status(400).json({ success: false, error: 'Product ID and valid offer amount required.' });
       return;
     }
+    const cleanNotes = typeof notes === 'string' && notes.trim() ? notes.trim() : undefined;
 
     const prod = await db.findProductById(productId);
     if (!prod) {
@@ -94,8 +96,8 @@ export async function createOffer(req: Request, res: Response): Promise<void> {
       productId,
       buyerId,
       sellerId: prod.sellerId,
-      amount,
-      notes: notes || undefined,
+      amount: numericAmount,
+      notes: cleanNotes,
       status: 'PENDING',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -109,13 +111,8 @@ export async function createOffer(req: Request, res: Response): Promise<void> {
         _id: `conv-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
         productId,
         participantIds: [buyerId, prod.sellerId],
-        lastMessage: `Submitted an offer of ৳ ${amount.toLocaleString()}`,
-        lastMessageTimestamp: new Date().toISOString(),
+        lastMessage: `Submitted an offer of ৳ ${numericAmount.toLocaleString()}`,
         lastMessageAt: new Date().toISOString(),
-        unreadCountByUser: {
-          [prod.sellerId]: 0,
-          [buyerId]: 0,
-        },
         unreadCount: {
           [prod.sellerId]: 0,
           [buyerId]: 0,
@@ -125,22 +122,27 @@ export async function createOffer(req: Request, res: Response): Promise<void> {
       });
     }
 
-    await db.createMessage({
-      _id: `msg-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
-      conversationId: conv._id,
-      senderId: buyerId,
-      receiverId: prod.sellerId,
-      content: `Made an official offer of ৳ ${amount.toLocaleString()}${notes ? ` ("${notes}")` : ''}`,
-      text: `Made an official offer of ৳ ${amount.toLocaleString()}${notes ? ` ("${notes}")` : ''}`,
-      isOffer: true,
-      offerAmount: amount,
-      createdAt: new Date().toISOString(),
-    });
+    await db.createMessage(
+      {
+        _id: `msg-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+        conversationId: conv._id,
+        senderId: buyerId,
+        receiverId: prod.sellerId,
+        content: `Made an official offer of ৳ ${numericAmount.toLocaleString()}${cleanNotes ? ` ("${cleanNotes}")` : ''}`,
+        isOffer: true,
+        offerAmount: numericAmount,
+        createdAt: new Date().toISOString(),
+      },
+      { skipNotification: true }
+    );
 
     res.status(201).json({
       success: true,
-      data: await formatOffer(created),
-      message: `Offer of ৳ ${amount.toLocaleString()} submitted successfully!`,
+      data: {
+        ...(await formatOffer(created)),
+        conversationId: conv._id,
+      },
+      message: `Offer of ৳ ${numericAmount.toLocaleString()} submitted successfully!`,
     });
   } catch (error) {
     res.status(500).json({ success: false, error: 'Failed to create offer.' });
@@ -210,9 +212,13 @@ export async function rejectOffer(req: Request, res: Response): Promise<void> {
     }
 
     const updated = await db.updateOfferStatus(id, 'REJECTED');
+    if (!updated) {
+      res.status(409).json({ success: false, error: 'Offer could not be rejected because its status changed.' });
+      return;
+    }
     res.json({
       success: true,
-      data: updated ? await formatOffer(updated) : null,
+      data: await formatOffer(updated),
       message: 'Offer has been declined.',
     });
   } catch (error) {
@@ -242,9 +248,13 @@ export async function cancelOffer(req: Request, res: Response): Promise<void> {
     }
 
     const updated = await db.updateOfferStatus(id, 'CANCELLED');
+    if (!updated) {
+      res.status(409).json({ success: false, error: 'Offer could not be cancelled because its status changed.' });
+      return;
+    }
     res.json({
       success: true,
-      data: updated ? await formatOffer(updated) : null,
+      data: await formatOffer(updated),
       message: 'Offer cancelled.',
     });
   } catch (error) {

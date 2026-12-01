@@ -17,7 +17,7 @@ import { useToast } from '../../context/ToastContext';
 interface NotificationDrawerProps {
   isOpen: boolean;
   onClose: () => void;
-  onNotificationRead: () => void;
+  onNotificationRead: (delta?: number) => void;
   onUpdateUnreadCount?: (count: number) => void;
   onNavigate?: (view: string) => void;
 }
@@ -97,15 +97,16 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
       setNotifications((prev) =>
         prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
       );
-      onNotificationRead();
+      onNotificationRead(-1);
 
       try {
         await notificationApi.markAsRead(id);
       } catch (e: any) {
-        // Revert on failure
+        // Revert both drawer state and header badge on failure
         setNotifications((prev) =>
           prev.map((n) => (n.id === id ? { ...n, isRead: false } : n))
         );
+        onNotificationRead(1);
         error('Failed to mark read', e.message);
       }
     }

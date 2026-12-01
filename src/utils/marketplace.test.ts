@@ -70,8 +70,8 @@ test('Chat messaging and conversation thread', async () => {
     productId: 'prod-1',
     participantIds: ['user-raiyan', 'user-tanvir'],
     lastMessage: 'Hello, is the laptop available?',
-    lastMessageTimestamp: new Date().toISOString(),
-    unreadCountByUser: { 'user-raiyan': 1, 'user-tanvir': 0 },
+    lastMessageAt: new Date().toISOString(),
+    unreadCount: { 'user-raiyan': 1, 'user-tanvir': 0 },
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   });
@@ -84,7 +84,6 @@ test('Chat messaging and conversation thread', async () => {
     senderId: 'user-tanvir',
     receiverId: 'user-raiyan',
     content: 'Can we meet at the campus library?',
-    text: 'Can we meet at the campus library?',
     createdAt: new Date().toISOString(),
   });
 

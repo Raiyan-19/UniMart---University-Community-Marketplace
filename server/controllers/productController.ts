@@ -119,6 +119,20 @@ export async function getProducts(req: Request, res: Response): Promise<void> {
   }
 }
 
+const CONDITION_NORMALIZE_MAP: Record<string, ProductCondition> = {
+  New: 'New',
+  'Brand New': 'New',
+  'Like New': 'Like New',
+  'Good Condition': 'Good Condition',
+  Used: 'Used',
+  'Fair Condition': 'Used',
+};
+
+function normalizeCondition(raw: unknown): ProductCondition | undefined {
+  if (typeof raw !== 'string') return undefined;
+  return CONDITION_NORMALIZE_MAP[raw.trim()];
+}
+
 export async function getProductById(req: Request, res: Response): Promise<void> {
   try {
     const { id } = req.params;
@@ -128,11 +142,20 @@ export async function getProductById(req: Request, res: Response): Promise<void>
       return;
     }
 
+    const isOwnerOrAdmin = req.user?._id === doc.sellerId || req.user?.role === 'admin';
+    if ((doc.status === 'suspended' || doc.status === 'inactive') && !isOwnerOrAdmin) {
+      res.status(404).json({ success: false, error: 'Product listing not found.' });
+      return;
+    }
+
+    const skipView = req.query?.skipView === '1' || req.query?.skipView === 'true';
+    const shouldIncrementView = !skipView && doc.status === 'active' && req.user?._id !== doc.sellerId;
+
     const [, similarDocs] = await Promise.all([
-      db.incrementProductViews(id),
+      shouldIncrementView ? db.incrementProductViews(id) : Promise.resolve(),
       db.findSimilarProducts(id, doc.category, doc.universityId),
     ]);
-    const updatedDoc = { ...doc, views: (doc.views || 0) + 1 };
+    const updatedDoc = shouldIncrementView ? { ...doc, views: (doc.views || 0) + 1 } : doc;
 
     const formattedAll = await formatProductsBatch([updatedDoc, ...similarDocs], req.user?._id);
     const [formatted, ...similar] = formattedAll;
@@ -168,7 +191,15 @@ export async function createProduct(req: Request, res: Response): Promise<void> 
       features,
     } = req.body;
 
-    if (!title || !description || !category || price === undefined) {
+    if (
+      typeof title !== 'string' ||
+      !title.trim() ||
+      typeof description !== 'string' ||
+      !description.trim() ||
+      typeof category !== 'string' ||
+      !category.trim() ||
+      price === undefined
+    ) {
       res.status(400).json({ success: false, error: 'Title, description, category, and price are required.' });
       return;
     }
@@ -188,6 +219,12 @@ export async function createProduct(req: Request, res: Response): Promise<void> 
       return;
     }
 
+    const normalizedCondition = condition !== undefined ? normalizeCondition(condition) : 'Good Condition';
+    if (!normalizedCondition) {
+      res.status(400).json({ success: false, error: 'Invalid product condition.' });
+      return;
+    }
+
     const defaultImages = [
       'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?auto=format&fit=crop&w=800&q=80',
     ];
@@ -196,8 +233,12 @@ export async function createProduct(req: Request, res: Response): Promise<void> 
       ? images.filter((img): img is string => typeof img === 'string' && (img.startsWith('/uploads/') || img.startsWith('https://') || img.startsWith('http://')))
       : [];
 
+    const safeFeatures = Array.isArray(features)
+      ? features.filter((f): f is string => typeof f === 'string' && f.trim().length > 0).map((f) => f.trim())
+      : [];
+
     const newProd: IProductDocument = {
-      _id: `prod-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      _id: `prod-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       sellerId: req.user._id,
       universityId: req.user.universityId,
       departmentId: req.user.departmentId,
@@ -206,10 +247,10 @@ export async function createProduct(req: Request, res: Response): Promise<void> 
       category: category.trim(),
       price: parsedPrice,
       originalPrice: parsedOriginalPrice,
-      condition: (condition as ProductCondition) || 'Good Condition',
-      location: location || `${req.user.universityId} Campus`,
+      condition: normalizedCondition,
+      location: typeof location === 'string' && location.trim() ? location.trim() : `${req.user.universityId} Campus`,
       images: safeImages.length > 0 ? safeImages : defaultImages,
-      features: Array.isArray(features) ? features : [],
+      features: safeFeatures,
       status: 'active',
       views: 0,
       saves: 0,
@@ -282,11 +323,23 @@ export async function updateProduct(req: Request, res: Response): Promise<void> 
       }
     }
 
-    let parsedOriginalPrice: number | undefined;
-    if (originalPrice !== undefined && originalPrice !== null && originalPrice !== '') {
-      parsedOriginalPrice = Number(originalPrice);
+    let originalPriceUpdate: number | null | undefined;
+    if (originalPrice === null || originalPrice === '') {
+      originalPriceUpdate = null;
+    } else if (originalPrice !== undefined) {
+      const parsedOriginalPrice = Number(originalPrice);
       if (!Number.isFinite(parsedOriginalPrice) || parsedOriginalPrice < 0) {
         res.status(400).json({ success: false, error: 'Original price must be a valid non-negative number.' });
+        return;
+      }
+      originalPriceUpdate = parsedOriginalPrice;
+    }
+
+    let normalizedCondition: ProductCondition | undefined;
+    if (condition !== undefined) {
+      normalizedCondition = normalizeCondition(condition);
+      if (!normalizedCondition) {
+        res.status(400).json({ success: false, error: 'Invalid product condition.' });
         return;
       }
     }
@@ -297,6 +350,9 @@ export async function updateProduct(req: Request, res: Response): Promise<void> 
       if (req.user?.role === 'admin') {
         if (['active', 'sold', 'inactive', 'suspended'].includes(status)) {
           safeStatus = status;
+        } else {
+          res.status(400).json({ success: false, error: 'Invalid listing status transition.' });
+          return;
         }
       } else if (allowedSellerStatuses.includes(status)) {
         safeStatus = status;
@@ -310,23 +366,32 @@ export async function updateProduct(req: Request, res: Response): Promise<void> 
       ? images.filter((img): img is string => typeof img === 'string' && (img.startsWith('/uploads/') || img.startsWith('https://') || img.startsWith('http://')))
       : undefined;
 
+    const safeFeatures = Array.isArray(features)
+      ? features.filter((f): f is string => typeof f === 'string' && f.trim().length > 0).map((f) => f.trim())
+      : undefined;
+
     const updated = await db.updateProduct(id, {
-      ...(title ? { title: title.trim() } : {}),
-      ...(description ? { description: description.trim() } : {}),
-      ...(category ? { category } : {}),
+      ...(typeof title === 'string' && title.trim() ? { title: title.trim() } : {}),
+      ...(typeof description === 'string' && description.trim() ? { description: description.trim() } : {}),
+      ...(typeof category === 'string' && category.trim() ? { category: category.trim() } : {}),
       ...(parsedPrice !== undefined ? { price: parsedPrice } : {}),
-      ...(parsedOriginalPrice !== undefined ? { originalPrice: parsedOriginalPrice } : {}),
-      ...(condition ? { condition } : {}),
-      ...(location ? { location } : {}),
+      ...(originalPriceUpdate !== undefined ? { originalPrice: originalPriceUpdate } : {}),
+      ...(normalizedCondition ? { condition: normalizedCondition } : {}),
+      ...(typeof location === 'string' && location.trim() ? { location: location.trim() } : {}),
       ...(safeImages && safeImages.length > 0 ? { images: safeImages } : {}),
-      ...(features ? { features } : {}),
+      ...(safeFeatures !== undefined ? { features: safeFeatures } : {}),
       ...(safeStatus ? { status: safeStatus } : {}),
     });
+
+    if (!updated) {
+      res.status(404).json({ success: false, error: 'Listing not found.' });
+      return;
+    }
 
     res.json({
       success: true,
       message: 'Listing updated.',
-      data: updated ? await formatProduct(updated, req.user?._id) : undefined,
+      data: await formatProduct(updated, req.user?._id),
     });
   } catch (error) {
     res.status(500).json({ success: false, error: 'Failed to update listing.' });
@@ -410,6 +475,12 @@ export async function updateListingModerationStatus(req: Request, res: Response)
   try {
     const { id } = req.params;
     const { status, reason } = req.body;
+    const nextStatus = status === undefined ? 'active' : status;
+    if (typeof nextStatus !== 'string' || !['active', 'sold', 'inactive', 'suspended'].includes(nextStatus)) {
+      res.status(400).json({ success: false, error: 'Invalid listing moderation status.' });
+      return;
+    }
+
     const doc = await db.findProductById(id);
     if (!doc) {
       res.status(404).json({ success: false, error: 'Listing not found.' });
@@ -417,37 +488,44 @@ export async function updateListingModerationStatus(req: Request, res: Response)
     }
 
     const updated = await db.updateProduct(id, {
-      status: status || 'active',
+      status: nextStatus as Product['status'],
     });
+    if (!updated) {
+      res.status(404).json({ success: false, error: 'Listing not found.' });
+      return;
+    }
+
+    const cleanReason = typeof reason === 'string' ? reason.trim() : '';
 
     await db.createAuditLog({
-      _id: `audit-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      _id: `audit-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       adminId: req.user?._id || 'admin',
       adminName: req.user?.name || 'Administrator',
-      action: status === 'suspended' ? 'LISTING_SUSPENDED' : 'LISTING_STATUS_CHANGED',
+      action: nextStatus === 'suspended' ? 'LISTING_SUSPENDED' : 'LISTING_STATUS_CHANGED',
       targetType: 'LISTING',
       targetId: id,
       targetTitle: doc.title,
-      details: reason ? `Reason: ${reason}` : `Listing moderation status changed to ${(status || 'active').toUpperCase()}.`,
+      details: cleanReason ? `Reason: ${cleanReason}` : `Listing moderation status changed to ${nextStatus.toUpperCase()}.`,
       createdAt: new Date().toISOString(),
     });
 
-    if (status === 'suspended') {
+    if (nextStatus === 'suspended') {
       await db.createNotification({
-        _id: `notif-${Date.now()}`,
+        _id: `notif-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
         userId: doc.sellerId,
         type: 'system',
         title: 'Listing Moderation Notice ⚠️',
-        message: `Your listing "${doc.title}" has been placed under review by campus administrators. ${reason ? `Reason: ${reason}` : ''}`,
+        message: `Your listing "${doc.title}" has been placed under review by campus administrators. ${cleanReason ? `Reason: ${cleanReason}` : ''}`,
         isRead: false,
+        link: `/product/${doc._id}`,
         createdAt: new Date().toISOString(),
       });
     }
 
     res.json({
       success: true,
-      message: `Listing status updated to ${status}.`,
-      data: updated ? await formatProduct(updated, req.user?._id) : undefined,
+      message: `Listing status updated to ${nextStatus}.`,
+      data: await formatProduct(updated, req.user?._id),
     });
   } catch (error) {
     res.status(500).json({ success: false, error: 'Failed to update listing status.' });
@@ -591,21 +669,42 @@ export async function createCampusService(req: Request, res: Response): Promise<
 
     const { title, category, rate, location, description } = req.body;
 
-    if (!title || !category || !rate || !description) {
+    if (
+      typeof title !== 'string' ||
+      !title.trim() ||
+      typeof category !== 'string' ||
+      !category.trim() ||
+      typeof rate !== 'string' ||
+      !rate.trim() ||
+      typeof description !== 'string' ||
+      !description.trim()
+    ) {
       res.status(400).json({ success: false, error: 'Title, category, rate, and description are required.' });
       return;
     }
 
+    const allowedCategories = await db.getServiceCategories();
+    const matchedCategory = allowedCategories.find(
+      (c) => c.toLowerCase() === category.trim().toLowerCase()
+    );
+    if (!matchedCategory) {
+      res.status(400).json({ success: false, error: 'Selected service category is invalid.' });
+      return;
+    }
+
+    const cleanRate = rate.trim();
+    const cleanLocation = typeof location === 'string' && location.trim() ? location.trim() : `${req.user.universityId || 'Campus'} (On Campus)`;
+
     const newService: IServiceDocument = {
-      _id: `serv-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      _id: `serv-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       providerId: req.user._id,
       universityId: req.user.universityId || 'univ-baust',
       title: title.trim(),
-      category: category.trim(),
-      rate: rate.trim().startsWith('৳') ? rate.trim() : `৳ ${rate.trim()}`,
-      location: location?.trim() || `${req.user.universityId || 'Campus'} (On Campus)`,
+      category: matchedCategory,
+      rate: cleanRate.startsWith('৳') ? cleanRate : `৳ ${cleanRate}`,
+      location: cleanLocation,
       rating: 5.0,
-      reviewsCount: 1,
+      reviewsCount: 0,
       description: description.trim(),
       status: 'active',
       createdAt: new Date().toISOString(),
@@ -613,12 +712,11 @@ export async function createCampusService(req: Request, res: Response): Promise<
 
     await db.createService(newService);
 
-    const provider = await db.findUserById(req.user._id);
     const formatted = {
       id: newService._id,
       providerId: newService.providerId,
-      providerName: provider?.name || req.user.name || 'Campus Member',
-      providerAvatar: provider?.avatar || req.user.avatar,
+      providerName: req.user.name || 'Campus Member',
+      providerAvatar: req.user.avatar,
       universityId: newService.universityId,
       title: newService.title,
       category: newService.category,
@@ -730,16 +828,25 @@ export async function createGraduationSale(req: Request, res: Response): Promise
     }
 
     const { graduatingTerm, quote, featuredProductIds } = req.body;
-    if (!graduatingTerm || !quote) {
+    if (
+      typeof graduatingTerm !== 'string' ||
+      !graduatingTerm.trim() ||
+      typeof quote !== 'string' ||
+      !quote.trim()
+    ) {
       res.status(400).json({ success: false, error: 'Graduating term and farewell quote are required.' });
       return;
     }
 
-    const allProducts = await db.getAllProducts();
-    let productIds: string[] = Array.isArray(featuredProductIds) ? featuredProductIds : [];
+    const sellerProducts = await db.findProductsBySeller(req.user._id);
+    const activeOwnedIds = new Set(sellerProducts.filter((p) => p.status === 'active').map((p) => p._id));
+
+    let productIds: string[] = Array.isArray(featuredProductIds)
+      ? Array.from(new Set(featuredProductIds.filter((id): id is string => typeof id === 'string' && activeOwnedIds.has(id))))
+      : [];
     if (productIds.length === 0) {
-      productIds = allProducts
-        .filter((p) => p.sellerId === req.user!._id && p.status === 'active')
+      productIds = sellerProducts
+        .filter((p) => p.status === 'active')
         .slice(0, 6)
         .map((p) => p._id);
     }
@@ -747,10 +854,11 @@ export async function createGraduationSale(req: Request, res: Response): Promise
     const [dept, univ, allSales] = await Promise.all([
       db.findDepartmentById(req.user.departmentId),
       db.findUniversityById(req.user.universityId),
-      db.getAllGraduationSales(),
+      db.getAllGraduationSales(req.user.universityId),
     ]);
 
     const existing = allSales.find((s) => s.studentId === req.user!._id);
+    const prodMap = new Map(sellerProducts.map((p) => [p._id, p]));
 
     if (existing) {
       const updates = {
@@ -761,7 +869,7 @@ export async function createGraduationSale(req: Request, res: Response): Promise
       };
       const updatedSale = (await db.updateGraduationSale(existing._id, updates))!;
       const featured = await formatProductsBatch(
-        allProducts.filter((p) => updatedSale.featuredProductIds.includes(p._id))
+        updatedSale.featuredProductIds.map((id) => prodMap.get(id)).filter((p): p is IProductDocument => Boolean(p))
       );
 
       const formatted = {
@@ -787,7 +895,7 @@ export async function createGraduationSale(req: Request, res: Response): Promise
     }
 
     const newSale: IGraduationSaleDocument = {
-      _id: `gs-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      _id: `gs-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       studentId: req.user._id,
       universityId: req.user.universityId || 'univ-baust',
       departmentCode: dept?.code || 'CSE',
@@ -801,7 +909,7 @@ export async function createGraduationSale(req: Request, res: Response): Promise
     await db.createGraduationSale(newSale);
 
     const featured = await formatProductsBatch(
-      allProducts.filter((p) => newSale.featuredProductIds.includes(p._id))
+      newSale.featuredProductIds.map((id) => prodMap.get(id)).filter((p): p is IProductDocument => Boolean(p))
     );
 
     const formatted = {
@@ -848,11 +956,20 @@ export async function updateGraduationSale(req: Request, res: Response): Promise
 
     const { graduatingTerm, quote, featuredProductIds } = req.body;
     const updates: any = {};
-    if (graduatingTerm !== undefined) updates.graduatingTerm = graduatingTerm.trim();
-    if (quote !== undefined) updates.quote = quote.trim();
+    if (typeof graduatingTerm === 'string' && graduatingTerm.trim()) {
+      updates.graduatingTerm = graduatingTerm.trim();
+    }
+    if (typeof quote === 'string' && quote.trim()) {
+      updates.quote = quote.trim();
+    }
     if (Array.isArray(featuredProductIds)) {
-      updates.featuredProductIds = featuredProductIds;
-      updates.itemCount = featuredProductIds.length;
+      const ownerProducts = await db.findProductsBySeller(sale.studentId);
+      const ownedActiveIds = new Set(ownerProducts.filter((p) => p.status === 'active').map((p) => p._id));
+      const validatedIds = Array.from(
+        new Set(featuredProductIds.filter((pid): pid is string => typeof pid === 'string' && ownedActiveIds.has(pid)))
+      );
+      updates.featuredProductIds = validatedIds;
+      updates.itemCount = validatedIds.length;
     }
 
     const updatedSale = await db.updateGraduationSale(id, updates);
@@ -861,15 +978,13 @@ export async function updateGraduationSale(req: Request, res: Response): Promise
       return;
     }
 
-    const [student, univ, allProducts] = await Promise.all([
+    const [student, univ, featuredDocs] = await Promise.all([
       db.findUserById(updatedSale.studentId),
       db.findUniversityById(updatedSale.universityId),
-      db.getAllProducts(),
+      db.findProductsByIds(updatedSale.featuredProductIds),
     ]);
 
-    const featured = await formatProductsBatch(
-      allProducts.filter((p) => updatedSale.featuredProductIds.includes(p._id))
-    );
+    const featured = await formatProductsBatch(featuredDocs);
 
     const formatted = {
       id: updatedSale._id,
@@ -950,17 +1065,26 @@ export async function getGuides(_req: Request, res: Response): Promise<void> {
 export async function createGuide(req: Request, res: Response): Promise<void> {
   try {
     const { category, title, summary, content, order } = req.body;
-    if (!title || !summary || !content) {
+    if (
+      typeof title !== 'string' ||
+      !title.trim() ||
+      typeof summary !== 'string' ||
+      !summary.trim() ||
+      typeof content !== 'string' ||
+      !content.trim()
+    ) {
       res.status(400).json({ success: false, error: 'Title, summary, and content are required.' });
       return;
     }
+    const allowedCategories = ['freshers', 'trade', 'safety', 'faq'];
+    const safeCategory = typeof category === 'string' && allowedCategories.includes(category) ? category : 'freshers';
     const newGuide: IGuideDocument = {
-      _id: `guide-${Date.now()}`,
-      category: category || 'freshers',
+      _id: `guide-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      category: safeCategory as IGuideDocument['category'],
       title: title.trim(),
       summary: summary.trim(),
       content: content.trim(),
-      order: typeof order === 'number' ? order : 1,
+      order: typeof order === 'number' && Number.isFinite(order) ? order : 1,
       updatedAt: new Date().toISOString(),
     };
     const created = await db.createGuide(newGuide);
@@ -986,12 +1110,13 @@ export async function updateGuide(req: Request, res: Response): Promise<void> {
   try {
     const { id } = req.params;
     const { category, title, summary, content, order } = req.body;
+    const allowedCategories = ['freshers', 'trade', 'safety', 'faq'];
     const updated = await db.updateGuide(id, {
-      ...(category && { category }),
-      ...(title && { title: title.trim() }),
-      ...(summary && { summary: summary.trim() }),
-      ...(content && { content: content.trim() }),
-      ...(typeof order === 'number' && { order }),
+      ...(typeof category === 'string' && allowedCategories.includes(category) ? { category: category as IGuideDocument['category'] } : {}),
+      ...(typeof title === 'string' && title.trim() ? { title: title.trim() } : {}),
+      ...(typeof summary === 'string' && summary.trim() ? { summary: summary.trim() } : {}),
+      ...(typeof content === 'string' && content.trim() ? { content: content.trim() } : {}),
+      ...(typeof order === 'number' && Number.isFinite(order) ? { order } : {}),
     });
     if (!updated) {
       res.status(404).json({ success: false, error: 'Guide not found.' });

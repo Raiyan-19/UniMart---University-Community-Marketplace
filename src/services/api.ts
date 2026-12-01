@@ -24,7 +24,13 @@ const TOKEN_KEY = 'unimart_auth_token';
 const ACTIVE_USER_ID_KEY = 'unimart_active_user_id';
 
 export function getStoredToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  const local = localStorage.getItem(TOKEN_KEY);
+  if (local) return local;
+  try {
+    return sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
 }
 
 export function clearStoredAuth() {
@@ -36,12 +42,20 @@ export function clearStoredAuth() {
   } catch {}
 }
 
-export function setStoredToken(token: string | null, userId?: string) {
+export function setStoredToken(token: string | null, userId?: string, remember: boolean = true) {
+  clearStoredAuth();
   if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
-    if (userId) localStorage.setItem(ACTIVE_USER_ID_KEY, userId);
-  } else {
-    clearStoredAuth();
+    const targetStorage = remember
+      ? localStorage
+      : (() => {
+          try {
+            return sessionStorage;
+          } catch {
+            return localStorage;
+          }
+        })();
+    targetStorage.setItem(TOKEN_KEY, token);
+    if (userId) targetStorage.setItem(ACTIVE_USER_ID_KEY, userId);
   }
 }
 
@@ -97,25 +111,10 @@ export const authApi = {
     }),
 
   register: (payload: RegisterPayload) =>
-    request<AuthResponse & { otpPreview?: string; emailSent?: boolean; emailDeliveryError?: string; emailDeliveryProvider?: string }>('/api/auth/register', {
+    request<AuthResponse>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-
-  verifyEmail: (code: string, userId?: string, email?: string) =>
-    request<AuthResponse & ApiResponse<{ user: User }>>('/api/auth/verify-email', {
-      method: 'POST',
-      body: JSON.stringify({ code, userId, email }),
-    }),
-
-  resendCode: (email?: string, userId?: string) =>
-    request<ApiResponse<{ otpPreview?: string }> & { otpPreview?: string; emailSent?: boolean; emailDeliveryProvider?: string }>('/api/auth/resend-code', {
-      method: 'POST',
-      body: JSON.stringify({ email, userId }),
-    }),
-
-  getEmailStatus: () =>
-    request<ApiResponse<{ provider: string; configured: boolean; senderAddress: string }>>('/api/auth/email-status'),
 
   getMe: () =>
     request<AuthResponse & ApiResponse<{ user: User }>>('/api/auth/me'),
@@ -124,15 +123,15 @@ export const authApi = {
     request<ApiResponse>('/api/auth/logout', { method: 'POST' }),
 
   forgotPassword: (email: string) =>
-    request<ApiResponse<{ resetTokenPreview?: string }>>('/api/auth/forgot-password', {
+    request<ApiResponse>('/api/auth/forgot-password', {
       method: 'POST',
       body: JSON.stringify({ email }),
     }),
 
-  resetPassword: (token: string, newPassword: string) =>
+  resetPassword: (token: string, newPassword: string, email: string) =>
     request<ApiResponse>('/api/auth/reset-password', {
       method: 'POST',
-      body: JSON.stringify({ token, newPassword }),
+      body: JSON.stringify({ token, newPassword, email }),
     }),
 };
 
@@ -141,11 +140,10 @@ export const universityApi = {
   getAll: () =>
     request<ApiResponse<University[]>>('/api/universities'),
 
-  getById: (id: string) =>
-    request<ApiResponse<University & { departments: Department[] }>>(`/api/universities/${id}`),
-
   getDepartments: (universityId?: string) =>
-    request<ApiResponse<Department[]>>(`/api/universities/meta/departments${universityId ? `?universityId=${universityId}` : ''}`),
+    request<ApiResponse<Department[]>>(
+      `/api/universities/meta/departments${universityId ? `?universityId=${encodeURIComponent(universityId)}` : ''}`
+    ),
 
   createUniversity: (payload: { name: string; shortName: string; domain: string; location?: string; logo?: string }) =>
     request<ApiResponse<University>>('/api/universities', {
@@ -184,9 +182,6 @@ export const universityApi = {
 
 // User Profile API
 export const userApi = {
-  getProfile: () =>
-    request<ApiResponse<User>>('/api/users/profile'),
-
   getDashboardSummary: () =>
     request<ApiResponse<{ myListings: number; savedItems: number; messages: number }>>('/api/users/dashboard-summary'),
 
@@ -201,9 +196,6 @@ export const userApi = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
-
-  getPublicProfile: (id: string) =>
-    request<ApiResponse<User>>(`/api/users/${id}`),
 };
 
 // Admin API
@@ -317,8 +309,10 @@ export const productsApi = {
     return request<ApiResponse<Product[]> & { total: number }>(`/api/products?${q.toString()}`);
   },
 
-  getById: (id: string) =>
-    request<ApiResponse<Product>>(`/api/products/${id}`),
+  getById: (id: string, skipView?: boolean) =>
+    request<ApiResponse<Product & { similar?: Product[] }>>(
+      `/api/products/${encodeURIComponent(id)}${skipView ? '?skipView=1' : ''}`
+    ),
 
   create: (payload: {
     title: string;
@@ -337,14 +331,14 @@ export const productsApi = {
       body: JSON.stringify(payload),
     }),
 
-  update: (id: string, payload: Partial<Product>) =>
-    request<ApiResponse<Product>>(`/api/products/${id}`, {
+  update: (id: string, payload: Omit<Partial<Product>, 'originalPrice'> & { originalPrice?: number | null }) =>
+    request<ApiResponse<Product>>(`/api/products/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
 
   delete: (id: string) =>
-    request<ApiResponse>(`/api/products/${id}`, {
+    request<ApiResponse>(`/api/products/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
 
@@ -355,7 +349,7 @@ export const productsApi = {
         saves?: number;
         count?: number;
       }
-    >(`/api/products/${productId}/wishlist`, {
+    >(`/api/products/${encodeURIComponent(productId)}/wishlist`, {
       method: 'POST',
     }),
 
@@ -368,7 +362,7 @@ export const productsApi = {
         products: Product[];
         stats: { total: number; active: number; sold: number; inactive: number; totalViews: number };
       }>
-    >(`/api/products/my-listings${status ? `?status=${status}` : ''}`),
+    >(`/api/products/my-listings${status ? `?status=${encodeURIComponent(status)}` : ''}`),
 
   getServices: (params?: { category?: string; universityId?: string }) => {
     const query = new URLSearchParams();
@@ -435,7 +429,7 @@ export const offersApi = {
     request<ApiResponse<Offer[]>>(`/api/offers${type ? `?type=${type}` : ''}`),
 
   createOffer: (payload: { productId: string; amount: number; notes?: string }) =>
-    request<ApiResponse<Offer>>('/api/offers', {
+    request<ApiResponse<Offer & { conversationId?: string }>>('/api/offers', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -486,7 +480,9 @@ export const chatApi = {
 // Reviews API
 export const reviewsApi = {
   getReviews: (targetUserId?: string) =>
-    request<ApiResponse<Review[]>>(`/api/reviews${targetUserId ? `?targetUserId=${targetUserId}` : ''}`),
+    request<ApiResponse<Review[]>>(
+      `/api/reviews${targetUserId ? `?targetUserId=${encodeURIComponent(targetUserId)}` : ''}`
+    ),
 
   createReview: (payload: {
     targetUserId: string;

@@ -87,6 +87,10 @@ export const MessagesChatView: React.FC<MessagesChatViewProps> = ({
       setActiveConversationId(null);
       return;
     }
+    if (initialConversationId) {
+      setActiveConversationId(initialConversationId);
+      setMobileView('chat');
+    }
     fetchConversations();
     const convInterval = setInterval(() => {
       if (document.visibilityState === 'visible') {
@@ -94,25 +98,19 @@ export const MessagesChatView: React.FC<MessagesChatViewProps> = ({
       }
     }, 8000);
     return () => clearInterval(convInterval);
-  }, [user?.id]);
-
-  useEffect(() => {
-    if (initialConversationId && user) {
-      setActiveConversationId(initialConversationId);
-      setMobileView('chat');
-      fetchConversations();
-    }
-  }, [initialConversationId, user?.id]);
+  }, [user?.id, initialConversationId]);
 
   // Fetch messages when active conversation changes
   useEffect(() => {
     if (!activeConversationId) return;
 
     let isFirstLoad = true;
+    let cancelled = false;
 
     const fetchMessages = async () => {
       try {
         const res = await chatApi.getMessages(activeConversationId);
+        if (cancelled) return;
         if (res.data) {
           setConversations((prevConvs) => {
             const target = prevConvs.find((c) => c.id === activeConversationId);
@@ -164,7 +162,10 @@ export const MessagesChatView: React.FC<MessagesChatViewProps> = ({
         fetchMessages();
       }
     }, 4000); // Poll for real-time messages & read receipts while tab is visible
-    return () => clearInterval(interval);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, [activeConversationId]);
 
   // Load product info for the active conversation
@@ -175,12 +176,18 @@ export const MessagesChatView: React.FC<MessagesChatViewProps> = ({
       setActiveProduct(null);
       return;
     }
+    let cancelled = false;
     productsApi
-      .getById(activeConv.productId)
+      .getById(activeConv.productId, true)
       .then((res) => {
-        if (res.data) setActiveProduct(res.data);
+        if (!cancelled && res.data) setActiveProduct(res.data);
       })
-      .catch(() => setActiveProduct(null));
+      .catch(() => {
+        if (!cancelled) setActiveProduct(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [activeConv?.productId]);
 
   const handleSendMessage = async (e: React.FormEvent) => {
@@ -200,22 +207,30 @@ export const MessagesChatView: React.FC<MessagesChatViewProps> = ({
         setTimeout(() => scrollToBottom('smooth'), 50);
       }
     } catch (err: any) {
+      setInputText(textToSend);
       showToast(err.message || 'Failed to send message', 'error');
     } finally {
       setSending(false);
     }
   };
 
-  const handleAcceptOffer = async (_offerAmount?: number) => {
+  const handleAcceptOffer = async (offerAmount?: number) => {
     try {
-      // Find offer in user offers
       const offersRes = await offersApi.getUserOffers('received');
-      const targetOffer = offersRes.data?.find(
-        (o) => o.productId === activeConv?.productId && o.status === 'PENDING'
+      const participants = activeConv?.participantIds || [];
+      const matchingOffers = (offersRes.data || []).filter(
+        (o) =>
+          o.productId === activeConv?.productId &&
+          o.status === 'PENDING' &&
+          participants.includes(o.buyerId)
       );
+      const targetOffer =
+        (offerAmount !== undefined ? matchingOffers.find((o) => o.amount === offerAmount) : undefined) ||
+        matchingOffers[0];
 
       if (targetOffer) {
         await offersApi.acceptOffer(targetOffer.id);
+        setActiveProduct((prev) => (prev ? { ...prev, status: 'sold' } : prev));
         showToast('Offer accepted! Marked as sold and transaction recorded.', 'success');
         fetchConversations();
         if (activeConversationId) {
@@ -393,7 +408,7 @@ export const MessagesChatView: React.FC<MessagesChatViewProps> = ({
                     </div>
                   </div>
 
-                  {activeProduct && onOpenMakeOffer && activeProduct.sellerId !== user?.id && (
+                  {activeProduct && onOpenMakeOffer && activeProduct.sellerId !== user?.id && activeProduct.status === 'active' && (
                     <button
                       type="button"
                       onClick={() => onOpenMakeOffer(activeProduct)}

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { GuideItem } from '../../types';
 import { guidesApi } from '../../services/api';
+import { useToast } from '../../context/ToastContext';
 
 const CATEGORIES = [
   { id: 'all', label: 'All Guides', icon: Sparkles },
@@ -22,6 +23,7 @@ const CATEGORIES = [
 ];
 
 export const GuidesView: React.FC = () => {
+  const { showToast } = useToast();
   const [guides, setGuides] = useState<GuideItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeCategory, setActiveCategory] = useState<string>('all');
@@ -36,8 +38,8 @@ export const GuidesView: React.FC = () => {
         if (res.data) {
           setGuides(res.data);
         }
-      } catch (err) {
-        console.error('Failed to load guides:', err);
+      } catch (err: any) {
+        showToast(err?.message || 'Failed to load campus guides.', 'error');
       } finally {
         setLoading(false);
       }
@@ -192,7 +194,7 @@ export const GuidesView: React.FC = () => {
                   </p>
 
                   {isExpanded && (
-                    <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-700 bg-slate-50/70 p-3.5 rounded-xl leading-relaxed animate-in fade-in duration-200">
+                    <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-700 bg-slate-50/70 p-3.5 rounded-xl leading-relaxed whitespace-pre-wrap animate-in fade-in duration-200">
                       {guide.content}
                     </div>
                   )}

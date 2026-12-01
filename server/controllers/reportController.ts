@@ -1,7 +1,10 @@
 import { Request, Response } from 'express';
+import crypto from 'node:crypto';
 import { db } from '../db/store';
 import { IReportDocument } from '../db/schema';
 import { ReportItem } from '../../src/types';
+
+const ALLOWED_REPORT_TARGET_TYPES = new Set(['listing', 'user', 'service', 'system', 'product', 'content']);
 
 async function formatReport(doc: IReportDocument): Promise<ReportItem> {
   const reporter = doc.reporterId && doc.reporterId !== 'guest-reporter'
@@ -26,18 +29,24 @@ export async function createReport(req: Request, res: Response): Promise<void> {
     const reporterId = req.user?._id || 'guest-reporter';
     const { targetType, targetId, reason, details } = req.body;
 
-    if (!targetType || !reason) {
-      res.status(400).json({ success: false, error: 'Target type and reason are required.' });
+    if (
+      typeof targetType !== 'string' ||
+      !ALLOWED_REPORT_TARGET_TYPES.has(targetType) ||
+      typeof reason !== 'string' ||
+      !reason.trim()
+    ) {
+      res.status(400).json({ success: false, error: 'Valid target type and non-empty reason are required.' });
       return;
     }
 
+    const cleanReason = reason.trim();
     const newReport: IReportDocument = {
-      _id: `rep-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      _id: `rep-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       reporterId,
-      targetType,
-      targetId: targetId || 'general-feedback',
-      reason,
-      details: details || '',
+      targetType: targetType as IReportDocument['targetType'],
+      targetId: typeof targetId === 'string' && targetId.trim() ? targetId.trim() : 'general-feedback',
+      reason: cleanReason,
+      details: typeof details === 'string' ? details.trim() : '',
       status: 'PENDING',
       createdAt: new Date().toISOString(),
     };
@@ -49,10 +58,10 @@ export async function createReport(req: Request, res: Response): Promise<void> {
     await Promise.all(
       admins.map((admin) =>
         db.createNotification({
-          _id: `notif-${Date.now()}-${admin._id}`,
+          _id: `notif-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
           userId: admin._id,
           type: 'system',
-          title: `New Report: ${reason}`,
+          title: `New Report: ${cleanReason}`,
           message: `A new ${targetType} moderation report has been submitted.`,
           isRead: false,
           createdAt: new Date().toISOString(),
@@ -72,7 +81,7 @@ export async function createReport(req: Request, res: Response): Promise<void> {
 
 export async function getAdminReports(_req: Request, res: Response): Promise<void> {
   try {
-    const reports = await db.getReports();
+    const reports = await db.getAllReports();
     const formatted = await Promise.all(reports.map(formatReport));
     res.json({
       success: true,

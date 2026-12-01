@@ -76,6 +76,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
       origEnd();
     });
     gzipStream.on('error', () => {
+      if (!gzipStream!.destroyed) {
+        gzipStream!.destroy();
+      }
       if (!res.writableEnded) {
         origEnd();
       }

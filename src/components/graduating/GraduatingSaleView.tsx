@@ -27,7 +27,7 @@ export const GraduatingSaleView: React.FC<GraduatingSaleViewProps> = ({
 }) => {
   const { showToast } = useToast();
   const { user, isAuthenticated } = useAuth();
-  const { selectedUniversity } = useUniversity();
+  const { selectedUniversity, isLoading: isUnivLoading } = useUniversity();
   const [sales, setSales] = useState<GraduationSale[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -51,15 +51,16 @@ export const GraduatingSaleView: React.FC<GraduatingSaleViewProps> = ({
       const res = await productsApi.getGraduationSales({ universityId: selectedUniversity?.id });
       setSales(res.data || []);
     } catch (err: any) {
-      console.error('Failed to load graduation sales:', err);
+      showToast(err?.message || 'Failed to load graduation sales.', 'error');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
+    if (isUnivLoading) return;
     fetchSales();
-  }, [selectedUniversity?.id]);
+  }, [selectedUniversity?.id, isUnivLoading]);
 
   const handleOpenCommonModal = async (initialSelectedIds: string[]) => {
     if (!isAuthenticated) {
@@ -77,13 +78,14 @@ export const GraduatingSaleView: React.FC<GraduatingSaleViewProps> = ({
       const res = await productsApi.getMyListings('active');
       const prods = res.data?.products || [];
       setUserProducts(prods);
+      const activeIds = new Set(prods.map((p) => p.id));
       if (initialSelectedIds.length > 0) {
-        setSelectedProductIds(initialSelectedIds);
+        setSelectedProductIds(initialSelectedIds.filter((id) => activeIds.has(id)));
       } else {
         setSelectedProductIds(prods.map((p) => p.id));
       }
-    } catch (err) {
-      console.error('Failed to load my listings:', err);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to load your active listings.', 'error');
     } finally {
       setLoadingUserProducts(false);
     }

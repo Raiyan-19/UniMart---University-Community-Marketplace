@@ -69,6 +69,10 @@ export function validateRegistration(
     errors.departmentId = 'Please select your department';
   }
 
+  if (payload.phone !== undefined && payload.phone.trim().length > 0 && payload.phone.trim().length < 7) {
+    errors.phone = 'Please enter a valid phone number';
+  }
+
   if (payload.role === 'student' && (!payload.studentId || payload.studentId.trim().length === 0)) {
     errors.studentId = 'Student ID is required for student registration';
   }

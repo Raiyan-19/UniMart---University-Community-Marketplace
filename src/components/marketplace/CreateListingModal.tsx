@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { productsApi } from '../../services/api';
-import { Product } from '../../types';
+import { Product, ProductCondition } from '../../types';
 import { ImageUpload } from './ImageUpload';
 
 interface CreateListingModalProps {
@@ -20,10 +20,21 @@ const CATEGORIES = [
   'Electronics',
   'Furniture',
   'University Gear',
+  'Notes & Materials',
   'Others',
 ];
 
-const CONDITIONS = ['Brand New', 'Like New', 'Good Condition', 'Fair Condition'] as const;
+const CONDITIONS: { value: ProductCondition; label: string }[] = [
+  { value: 'New', label: 'New (Brand New)' },
+  { value: 'Like New', label: 'Like New' },
+  { value: 'Good Condition', label: 'Good Condition' },
+  { value: 'Used', label: 'Used (Fair Condition)' },
+];
+
+const LEGACY_CONDITION_MAP: Record<string, ProductCondition> = {
+  'Brand New': 'New',
+  'Fair Condition': 'Used',
+};
 
 // Sample curated campus items photos for instant one-click image selection
 const PRESET_PHOTOS = [
@@ -51,7 +62,9 @@ export const CreateListingModal: React.FC<CreateListingModalProps> = ({
   const [originalPrice, setOriginalPrice] = useState(
     editingProduct?.originalPrice ? String(editingProduct.originalPrice) : ''
   );
-  const [condition, setCondition] = useState<any>(editingProduct?.condition || 'Good Condition');
+  const [condition, setCondition] = useState<ProductCondition>(
+    (editingProduct?.condition && (LEGACY_CONDITION_MAP[editingProduct.condition] || editingProduct.condition)) || 'Good Condition'
+  );
   const [location, setLocation] = useState(
     editingProduct?.location || (user?.universityShortName ? `${user.universityShortName} (On Campus)` : 'On Campus')
   );
@@ -64,6 +77,14 @@ export const CreateListingModal: React.FC<CreateListingModalProps> = ({
   );
   const [isUploadingImages, setIsUploadingImages] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [onClose]);
 
   const handleAddPresetImage = (url: string) => {
     if (!url.trim()) return;
@@ -101,12 +122,11 @@ export const CreateListingModal: React.FC<CreateListingModalProps> = ({
         .map((f) => f.trim())
         .filter((f) => f.length > 0);
 
-      const payload = {
+      const basePayload = {
         title: title.trim(),
         description: description.trim() || 'No description provided.',
         category,
         price: Number(price),
-        originalPrice: originalPrice ? Number(originalPrice) : undefined,
         condition,
         location: location.trim(),
         images,
@@ -116,12 +136,18 @@ export const CreateListingModal: React.FC<CreateListingModalProps> = ({
 
       let result: Product;
       if (editingProduct) {
-        const res = await productsApi.update(editingProduct.id, payload);
+        const res = await productsApi.update(editingProduct.id, {
+          ...basePayload,
+          originalPrice: originalPrice.trim() ? Number(originalPrice) : null,
+        });
         if (!res.data) throw new Error('Failed to update listing');
         result = res.data;
         showToast('Listing updated successfully!', 'success');
       } else {
-        const res = await productsApi.create(payload);
+        const res = await productsApi.create({
+          ...basePayload,
+          originalPrice: originalPrice.trim() ? Number(originalPrice) : undefined,
+        });
         if (!res.data) throw new Error('Failed to create listing');
         result = res.data;
         showToast('Listing created and published to campus!', 'success');
@@ -200,12 +226,12 @@ export const CreateListingModal: React.FC<CreateListingModalProps> = ({
               </label>
               <select
                 value={condition}
-                onChange={(e) => setCondition(e.target.value as any)}
+                onChange={(e) => setCondition(e.target.value as ProductCondition)}
                 className="w-full px-3.5 py-2.5 bg-white border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-emerald-600 focus:outline-hidden"
               >
                 {CONDITIONS.map((cond) => (
-                  <option key={cond} value={cond}>
-                    {cond}
+                  <option key={cond.value} value={cond.value}>
+                    {cond.label}
                   </option>
                 ))}
               </select>
@@ -224,7 +250,7 @@ export const CreateListingModal: React.FC<CreateListingModalProps> = ({
                 </span>
                 <input
                   type="number"
-                  min="0"
+                  min="1"
                   step="1"
                   required
                   value={price}

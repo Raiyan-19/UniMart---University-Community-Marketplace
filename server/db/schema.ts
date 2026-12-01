@@ -1,6 +1,5 @@
 /**
- * UniMart - Database Schemas and Relationships
- * Designed to reflect MongoDB Atlas / Mongoose schema structure and UML class diagram
+ * UniMart - Database Document Interfaces (PostgreSQL / Prisma DTOs)
  */
 
 export interface IUserDocument {
@@ -18,9 +17,6 @@ export interface IUserDocument {
   studentId?: string;       // Required if student
   designation?: string;     // Required if teacher
   currentSemester?: string;
-  isEmailVerified: boolean;
-  emailVerificationToken?: string;
-  emailVerificationExpires?: string;
   resetPasswordToken?: string;
   resetPasswordExpires?: string;
   isVerified: boolean;      // Admin verification
@@ -84,21 +80,12 @@ export interface IProductDocument {
   updatedAt: string;
 }
 
-export interface IWishlistDocument {
-  _id: string;
-  userId: string;
-  productIds: string[];
-  createdAt: string;
-  updatedAt: string;
-}
-
 export interface IOfferDocument {
   _id: string;
   productId: string;
   buyerId: string;
   sellerId: string;
   amount: number;
-  message?: string;
   notes?: string;
   status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'CANCELLED' | 'EXPIRED';
   createdAt: string;
@@ -112,7 +99,7 @@ export interface ITransactionDocument {
   buyerId: string;
   sellerId: string;
   agreedPrice: number;
-  status: 'COMPLETED' | 'CONFIRMED' | 'CANCELLED';
+  status: 'COMPLETED';
   completedAt: string;
 }
 
@@ -121,8 +108,7 @@ export interface IReviewDocument {
   transactionId?: string;
   productId?: string;
   reviewerId: string;
-  sellerId?: string;
-  targetUserId?: string;
+  targetUserId: string;
   rating: number; // 1 to 5
   comment: string;
   createdAt: string;
@@ -134,8 +120,7 @@ export interface IMessageDocument {
   conversationId: string;
   senderId: string;
   receiverId: string;
-  content?: string;
-  text?: string;
+  content: string;
   isOffer?: boolean;
   offerAmount?: number;
   image?: string;
@@ -148,10 +133,8 @@ export interface IConversationDocument {
   productId: string;
   participantIds: string[]; // [buyerId, sellerId]
   lastMessage?: string;
-  lastMessageTimestamp?: string;
   lastMessageAt?: string;
   unreadCount?: Record<string, number>;
-  unreadCountByUser?: Record<string, number>;
   createdAt: string;
   updatedAt: string;
 }
@@ -162,11 +145,9 @@ export interface IReportDocument {
   targetType: 'listing' | 'user' | 'service' | 'system' | 'product' | 'content';
   targetId: string;
   reason: string;
-  description?: string;
   details?: string;
-  status: 'PENDING' | 'RESOLVED' | 'DISMISSED' | 'pending' | 'resolved' | 'dismissed';
+  status: 'PENDING' | 'RESOLVED' | 'DISMISSED';
   resolutionNotes?: string;
-  adminNotes?: string;
   createdAt: string;
   updatedAt?: string;
 }

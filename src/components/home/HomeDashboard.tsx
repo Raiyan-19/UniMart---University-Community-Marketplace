@@ -74,7 +74,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onToggleWishlist,
 }) => {
   const { user, isAuthenticated } = useAuth();
-  const { selectedUniversity } = useUniversity();
+  const { selectedUniversity, isLoading: isUnivLoading } = useUniversity();
 
   const categories = [
     { id: 'books', name: 'Books', icon: BookOpen },
@@ -104,6 +104,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   };
 
   useEffect(() => {
+    if (isUnivLoading) return;
     setLoading(true);
     productsApi
       .getAll({ universityId: selectedUniversity?.id, limit: 5 })
@@ -114,7 +115,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       })
       .catch(() => setProducts([]))
       .finally(() => setLoading(false));
-  }, [selectedUniversity?.id, user?.id]);
+  }, [selectedUniversity?.id, user?.id, isUnivLoading]);
 
   // Fetch live personal dashboard metrics in one lightweight SQL count request
   useEffect(() => {
@@ -545,6 +546,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       src={prod.images?.[0] || 'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?auto=format&fit=crop&w=400&q=80'}
                       alt={prod.title}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      onError={(e) => {
+                        const target = e.currentTarget;
+                        if (!target.dataset.fallbackApplied) {
+                          target.dataset.fallbackApplied = 'true';
+                          target.src = 'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?auto=format&fit=crop&w=400&q=80';
+                        }
+                      }}
                     />
                     <button
                       type="button"

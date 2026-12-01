@@ -130,7 +130,6 @@ test('5. Newly created listings appear immediately in My Listings for newly regi
     phone: '+880 1700000000',
     avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=160&q=80',
     bio: 'Test student',
-    isEmailVerified: true,
     isVerified: true,
     status: 'active' as const,
     createdAt: new Date().toISOString(),

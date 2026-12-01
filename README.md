@@ -51,8 +51,9 @@ Users verify through academic email domains, browse listings scoped to their cam
 - **Wishlist & Reviews:** Save favorite items to your wishlist and post verified ratings/reviews after transactions.
 
 ### Campus Trust, Auth & Role-Based Access
-- **Academic Email & OTP Verification:** Registration supports institutional domain checks and OTP/email delivery via **Resend**, **Gmail SMTP (`nodemailer`)**, or **Brevo**.
-- **Stateless JWT Authentication:** Signed `jsonwebtoken` sessions with `scrypt` password hashing (`salt + 64-byte digest`) that persist across server restarts and horizontal scaling.
+- **Academic Email Domain Validation:** Registration enforces official university email domains (`@baust.edu.bd`, `@du.ac.bd`, `@brur.ac.bd`, `@ru.ac.bd`, etc.) with direct account creation and sign-in.
+- **Password Reset via Email:** Forgot-password recovery sends a time-limited 6-digit reset code via **Resend**, **Brevo**, or **Gmail/Custom SMTP (`nodemailer`)**.
+- **Stateless JWT Authentication:** Signed `jsonwebtoken` sessions with `scrypt` password hashing (`salt + 64-byte digest`) and `Remember me` storage persistence (`localStorage` vs `sessionStorage`).
 - **Three User Roles:** Tailored capabilities across **Student**, **Teacher**, and **Admin** accounts.
 
 ### Offers, Messaging & Campus Hubs
@@ -82,14 +83,14 @@ flowchart LR
   Express -->|Modular Controllers| Prisma["Prisma ORM Client"]
   Prisma -->|SQL Queries & $transaction| Postgres[("PostgreSQL<br/>(Supabase Pooler)")]
   Express -->|Image Uploads| Storage["Supabase Storage<br/>(unimart-uploads bucket)"]
-  Express -->|OTP & Alerts| Mailer["Email Delivery<br/>(Resend / Gmail SMTP / Brevo)"]
+  Express -->|Password Reset Alerts| Mailer["Email Delivery<br/>(Resend / Brevo / Gmail SMTP)"]
 ```
 
 ### Tech Stack
 
 | Layer | Technology |
 | :--- | :--- |
-| **Frontend** | React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons, Motion |
+| **Frontend** | React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons |
 | **Backend API** | Node.js, Express.js, `tsx` |
 | **Database & ORM** | PostgreSQL (Supabase), Prisma ORM (`17` relational models) |
 | **Authentication** | Stateless JWT (`jsonwebtoken`), Node `crypto.scryptSync` password hashing |
@@ -120,24 +121,25 @@ Unimart---University-Community-Marketplace/
 │   ├── schema.prisma          # 17 PostgreSQL models (User, Product, Offer, Transaction, AuditLog, etc.)
 │   └── seed.ts                # Idempotent database seeding (4 universities, departments, demo items)
 ├── public/
+│   ├── assets/campus/         # Campus hero & auth photography (BAUST, DU, BRUR, RU)
 │   ├── favicon.svg            # Scalable vector brand icon
 │   ├── favicon.ico            # 32x32 ICO icon
 │   └── apple-touch-icon.png   # 180x180 iOS home screen icon
 ├── server/
-│   ├── controllers/           # Route handlers (auth, products, offers, chat, admin, upload, etc.)
-│   ├── db/                    # Prisma singleton client & async repository store
+│   ├── controllers/           # Route handlers (auth, products, offers, chat, reviews, reports, notifications, universities, upload, users)
+│   ├── db/                    # Prisma singleton client, DTO interfaces & async repository store
 │   ├── middleware/            # JWT verification & role authorization guards
 │   ├── routes/                # 11 modular Express routers mounted under /api/*
-│   └── services/              # Email delivery & verification helpers
+│   └── services/              # Password reset email delivery service
 ├── src/
-│   ├── components/            # Feature modules (admin, auth, chat, graduating, guides, home, layout, marketplace, notifications, profile, services, support, views)
-│   ├── context/               # React AuthContext & global state providers
+│   ├── components/            # Feature modules (admin, auth, chat, graduating, guides, home, layout, marketplace, notifications, profile, services, support)
+│   ├── context/               # React AuthContext, UniversityContext & ToastContext providers
 │   ├── services/              # Frontend API client
 │   ├── types/                 # Shared TypeScript interfaces
 │   ├── utils/                 # Validation, routing, permissions & unit tests (*.test.ts)
 │   ├── App.tsx                # Application shell & view routing
 │   └── main.tsx               # React root entrypoint
-├── server.ts                  # Express + Vite middleware (dev) / dist static server (prod)
+├── server.ts                  # Express + Vite middleware (dev) / dist static server + gzip & rate limits (prod)
 ├── render.yaml                # Render Blueprint deployment configuration
 ├── .env.example               # Environment variable template
 └── package.json               # Scripts & dependencies
@@ -150,17 +152,17 @@ Unimart---University-Community-Marketplace/
 | Base Path | Module | Responsibilities |
 | :--- | :--- | :--- |
 | `/api/health` | Health Monitor | Verifies server status & live PostgreSQL connectivity (`SELECT 1`) |
-| `/api/auth` | Authentication | Registration, login, OTP/email verification, current session user |
+| `/api/auth` | Authentication | Registration, login, logout, current session user, forgot/reset password |
 | `/api/universities` | Campuses | Supported universities & academic departments |
-| `/api/users` | Profiles | Profile updates, public seller lookup, password updates |
-| `/api/products` | Marketplace | Browse/filter listings, search suggestions, create/edit/delete, wishlist |
-| `/api/offers` | Negotiation | Submit offers, accept/reject offers atomically via `$transaction` |
-| `/api/chat` | Messaging | Conversations list, message threads, unread handling |
-| `/api/reviews` | Trust & Ratings | Buyer/seller reviews after transactions |
+| `/api/users` | Profiles | Profile updates, dashboard summary counts, public seller lookup, password updates |
+| `/api/products` | Marketplace | Browse/filter listings, create/edit/delete, wishlist, services, graduating sales, guides |
+| `/api/offers` | Negotiation | Submit offers, accept/reject/cancel offers atomically via `$transaction` |
+| `/api/chat` | Messaging | Conversations list, message threads, unread & read-receipt handling |
+| `/api/reviews` | Trust & Ratings | Buyer/seller reviews after completed transactions |
 | `/api/reports` | Safety | Flag listings or report suspicious behavior |
 | `/api/notifications` | Alerts | Fetch and mark user notifications as read |
-| `/api/upload` | Media | Upload listing/avatar images to Supabase Storage or local fallback |
-| `/api/admin` | Moderation | User verification, bulk verify, listing moderation, audit logs |
+| `/api/upload` | Media | Upload listing/avatar images to Supabase Storage or local `/uploads` fallback |
+| `/api/admin` | Moderation | User verification, bulk verify, listing moderation, service categories, guides CRUD, audit logs |
 
 ---
 
@@ -204,7 +206,7 @@ SUPABASE_SERVICE_ROLE_KEY="your-supabase-service-role-key"
 SUPABASE_BUCKET="unimart-uploads"
 ```
 
-> Refer to [`.env.example`](.env.example) for optional email provider settings (`RESEND_API_KEY`, `GMAIL_USER`/`GMAIL_APP_PASSWORD`, or `BREVO_API_KEY`) and `GEMINI_API_KEY`.
+> Refer to [`.env.example`](.env.example) for optional password-reset email provider settings (`RESEND_API_KEY`, `GMAIL_USER`/`GMAIL_APP_PASSWORD`, or `BREVO_API_KEY`).
 
 ### 4. Push Schema & Seed Database
 
@@ -228,6 +230,7 @@ Open **http://localhost:3000** in your browser. Both the Vite React frontend and
 | :--- | :--- |
 | `npm run dev` | Start Express + Vite dev server on port `3000` |
 | `npm run lint` | Run TypeScript type checking (`tsc --noEmit`) |
+| `npm test` | Run unit & controller test suite sequentially (`src/utils/*.test.ts`) |
 | `npm run build` | Build production frontend bundle into `dist/` |
 | `npm start` | Start production server (`tsx server.ts`) |
 | `npm run db:push` | Push Prisma schema to PostgreSQL |

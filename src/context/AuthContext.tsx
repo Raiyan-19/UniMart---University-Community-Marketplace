@@ -8,13 +8,8 @@ interface AuthContextType {
   token: string | null;
   isLoading: boolean;
   isAuthenticated: boolean;
-  requiresEmailVerification: boolean;
-  unverifiedUser: User | null;
-  login: (credentials: LoginCredentials) => Promise<{ success: boolean; requiresEmailVerification?: boolean }>;
-  register: (payload: RegisterPayload) => Promise<{ success: boolean; emailSent?: boolean; emailDeliveryError?: string; otpPreview?: string }>;
-  verifyEmail: (code: string, emailOverride?: string) => Promise<boolean>;
-  resendVerificationCode: () => Promise<string | undefined>;
-  dismissEmailVerification: () => void;
+  login: (credentials: LoginCredentials) => Promise<{ success: boolean }>;
+  register: (payload: RegisterPayload) => Promise<{ success: boolean }>;
   logout: () => Promise<void>;
   updateUser: (updated: User) => void;
 }
@@ -25,8 +20,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(getStoredToken());
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [requiresEmailVerification, setRequiresEmailVerification] = useState<boolean>(false);
-  const [unverifiedUser, setUnverifiedUser] = useState<User | null>(null);
   const { success, error } = useToast();
 
   const loadCurrentUser = useCallback(async () => {
@@ -45,8 +38,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (res.success && currentUser) {
         setUser(currentUser);
         setToken(existingToken);
-        setRequiresEmailVerification(false);
-        setUnverifiedUser(null);
       } else {
         clearStoredAuth();
         setUser(null);
@@ -71,26 +62,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearStoredAuth();
       setUser(null);
       setToken(null);
-      setRequiresEmailVerification(false);
-      setUnverifiedUser(null);
     };
 
     window.addEventListener('unimart:unauthorized', handleUnauthorized);
     return () => window.removeEventListener('unimart:unauthorized', handleUnauthorized);
   }, []);
 
-  const login = async (credentials: LoginCredentials): Promise<{ success: boolean; requiresEmailVerification?: boolean }> => {
+  const login = async (credentials: LoginCredentials): Promise<{ success: boolean }> => {
     try {
       setIsLoading(true);
       const res = await authApi.login(credentials);
       if (res.success && res.user && res.token) {
         setUser(res.user);
         setToken(res.token);
-        setStoredToken(res.token, res.user.id);
-        setRequiresEmailVerification(false);
-        setUnverifiedUser(null);
+        setStoredToken(res.token, res.user.id, credentials.rememberMe ?? true);
         success('Welcome Back!', `Logged in as ${res.user.name} (${res.user.role.toUpperCase()})`);
-        return { success: true, requiresEmailVerification: false };
+        return { success: true };
       }
       return { success: false };
     } catch (err: any) {
@@ -101,18 +88,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const register = async (payload: RegisterPayload): Promise<{ success: boolean; emailSent?: boolean; emailDeliveryError?: string; otpPreview?: string }> => {
+  const register = async (payload: RegisterPayload): Promise<{ success: boolean }> => {
     try {
       setIsLoading(true);
       const res = await authApi.register(payload);
       if (res.success && res.user) {
-        setRequiresEmailVerification(false);
-        setUnverifiedUser(null);
         success('Account Created!', 'Your account is ready. Please log in with your email and password.');
-
-        return {
-          success: true,
-        };
+        return { success: true };
       }
       return { success: false };
     } catch (err: any) {
@@ -121,58 +103,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const verifyEmail = async (code: string, emailOverride?: string): Promise<boolean> => {
-    try {
-      setIsLoading(true);
-      const targetUserId = user?.id || unverifiedUser?.id;
-      const targetEmail = emailOverride || user?.email || unverifiedUser?.email;
-      const res = await authApi.verifyEmail(code, targetUserId, targetEmail);
-      const verifiedUser = res.user || res.data?.user;
-      if (res.success && verifiedUser) {
-        setUser(verifiedUser);
-        setRequiresEmailVerification(false);
-        setUnverifiedUser(null);
-        if (res.token) {
-          setToken(res.token);
-          setStoredToken(res.token, verifiedUser.id);
-        }
-        success('Email Verified!', 'Your account is verified. Welcome to UniMart!');
-        return true;
-      }
-      return false;
-    } catch (err: any) {
-      error('Verification Failed', err.message || 'Invalid code.');
-      return false;
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const resendVerificationCode = async (): Promise<string | undefined> => {
-    try {
-      const email = user?.email || unverifiedUser?.email;
-      const targetUserId = user?.id || unverifiedUser?.id;
-      const res = await authApi.resendCode(email, targetUserId);
-      const preview = res.otpPreview || res.data?.otpPreview;
-      if (res.success) {
-        success('Code Sent', `A fresh 6-digit verification code has been dispatched to ${email || 'your email'}.`);
-        return preview;
-      }
-    } catch (err: any) {
-      error('Failed to Resend', err.message || 'Could not resend verification code.');
-      throw err;
-    }
-    return undefined;
-  };
-
-  const dismissEmailVerification = () => {
-    clearStoredAuth();
-    setUser(null);
-    setToken(null);
-    setRequiresEmailVerification(false);
-    setUnverifiedUser(null);
   };
 
   const logout = async () => {
@@ -184,8 +114,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearStoredAuth();
       setUser(null);
       setToken(null);
-      setRequiresEmailVerification(false);
-      setUnverifiedUser(null);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('unimart:logout'));
       }
@@ -204,13 +132,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         token,
         isLoading,
         isAuthenticated: !!user,
-        requiresEmailVerification,
-        unverifiedUser,
         login,
         register,
-        verifyEmail,
-        resendVerificationCode,
-        dismissEmailVerification,
         logout,
         updateUser,
       }}

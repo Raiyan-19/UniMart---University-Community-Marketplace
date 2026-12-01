@@ -16,12 +16,14 @@ import { useAuth } from '../../context/AuthContext';
 import { ProductCard } from './ProductCard';
 
 interface MyListingsViewProps {
+  refreshKey?: number;
   onOpenCreateListing: () => void;
   onSelectProduct: (product: Product) => void;
   onEditProduct: (product: Product) => void;
 }
 
 export const MyListingsView: React.FC<MyListingsViewProps> = ({
+  refreshKey = 0,
   onOpenCreateListing,
   onSelectProduct,
   onEditProduct,
@@ -78,7 +80,7 @@ export const MyListingsView: React.FC<MyListingsViewProps> = ({
       return;
     }
     fetchMyListings();
-  }, [activeTab, user?.id]);
+  }, [activeTab, user?.id, refreshKey]);
 
   const handleStatusChange = async (
     product: Product,

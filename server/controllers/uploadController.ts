@@ -60,7 +60,7 @@ export async function uploadImage(req: Request, res: Response): Promise<void> {
 
     const { data, mimeType } = req.body;
 
-    if (!data) {
+    if (typeof data !== 'string' || !data) {
       res.status(400).json({ success: false, error: 'No image data provided.' });
       return;
     }

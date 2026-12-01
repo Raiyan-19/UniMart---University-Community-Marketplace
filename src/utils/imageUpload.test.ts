@@ -245,35 +245,46 @@ test('Backend controller uploadImage endpoint: saves valid image and rejects bad
   assert.equal(badFormatStatus, 400);
   assert.ok(badFormatJson.error?.includes('Unsupported image format'));
 
-  // 3. Successfully uploads valid PNG image
-  // Create a minimal 1x1 PNG image buffer
-  const samplePngBase64 =
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  // 3. Successfully uploads valid PNG image via local disk fallback
+  // Temporarily clear Supabase env vars so unit test exercises local /uploads without mutating cloud storage
+  const prevSupabaseUrl = process.env.SUPABASE_URL;
+  const prevSupabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  delete process.env.SUPABASE_URL;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-  let successJson: any = null;
-  await uploadImage(
-    {
-      user: mockUser,
-      body: {
-        data: samplePngBase64,
-        filename: 'pixel.png',
-        mimeType: 'image/png',
-      },
-    } as any,
-    {
-      json: (j: any) => (successJson = j),
-    } as any
-  );
+  try {
+    // Create a minimal 1x1 PNG image buffer
+    const samplePngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-  assert.equal(successJson.success, true);
-  assert.ok(successJson.url.startsWith('/uploads/img_'));
-  assert.ok(successJson.filename.endsWith('.png'));
+    let successJson: any = null;
+    await uploadImage(
+      {
+        user: mockUser,
+        body: {
+          data: samplePngBase64,
+          filename: 'pixel.png',
+          mimeType: 'image/png',
+        },
+      } as any,
+      {
+        json: (j: any) => (successJson = j),
+      } as any
+    );
 
-  // Verify file was physically written to public/uploads
-  const savedFilePath = path.resolve(process.cwd(), 'public', 'uploads', successJson.filename);
-  assert.ok(fs.existsSync(savedFilePath), 'Uploaded file should exist on disk');
+    assert.equal(successJson.success, true);
+    assert.ok(successJson.url.startsWith('/uploads/img_'));
+    assert.ok(successJson.filename.endsWith('.png'));
 
-  // Clean up test file
-  fs.unlinkSync(savedFilePath);
+    // Verify file was physically written to public/uploads
+    const savedFilePath = path.resolve(process.cwd(), 'public', 'uploads', successJson.filename);
+    assert.ok(fs.existsSync(savedFilePath), 'Uploaded file should exist on disk');
+
+    // Clean up test file
+    fs.unlinkSync(savedFilePath);
+  } finally {
+    if (prevSupabaseUrl !== undefined) process.env.SUPABASE_URL = prevSupabaseUrl;
+    if (prevSupabaseKey !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = prevSupabaseKey;
+  }
 });
 

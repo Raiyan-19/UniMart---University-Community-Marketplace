@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, BadgeDollarSign, ShieldCheck, Send } from 'lucide-react';
 import { Product } from '../../types';
 import { offersApi } from '../../services/api';
@@ -7,7 +7,7 @@ import { useToast } from '../../context/ToastContext';
 interface MakeOfferModalProps {
   product: Product;
   onClose: () => void;
-  onOfferSubmitted: () => void;
+  onOfferSubmitted: (conversationId?: string) => void;
 }
 
 export const MakeOfferModal: React.FC<MakeOfferModalProps> = ({
@@ -19,6 +19,14 @@ export const MakeOfferModal: React.FC<MakeOfferModalProps> = ({
   const [amount, setAmount] = useState<number>(Math.round(product.price * 0.9));
   const [notes, setNotes] = useState<string>('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [onClose]);
 
   const applyDiscount = (pct: number) => {
     setAmount(Math.round(product.price * (1 - pct / 100)));
@@ -37,13 +45,13 @@ export const MakeOfferModal: React.FC<MakeOfferModalProps> = ({
 
     setLoading(true);
     try {
-      await offersApi.createOffer({
+      const res = await offersApi.createOffer({
         productId: product.id,
         amount,
         notes: notes.trim() || undefined,
       });
       showToast(`Offer of ৳ ${amount.toLocaleString()} sent to ${product.sellerName}!`, 'success');
-      onOfferSubmitted();
+      onOfferSubmitted(res.data?.conversationId);
       onClose();
     } catch (err: any) {
       showToast(err.message || 'Failed to submit offer.', 'error');

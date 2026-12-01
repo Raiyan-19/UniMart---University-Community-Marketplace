@@ -23,7 +23,7 @@ function createMockRes() {
   return res;
 }
 
-test('Mandatory Scenario 1: User Registration, OTP Dispatch, and Verification Flow', async () => {
+test('Mandatory Scenario 1: User Registration and Direct Account Creation Flow', async () => {
   const email = `student.e2e.${Date.now()}@du.ac.bd`;
   const regReq = {
     body: {
@@ -41,11 +41,11 @@ test('Mandatory Scenario 1: User Registration, OTP Dispatch, and Verification Fl
 
   assert.equal(regRes.statusCode, 201);
   assert.equal(regRes.jsonData.success, true);
-  assert.equal(regRes.jsonData.requiresEmailVerification, false);
+  assert.ok(regRes.jsonData.token);
 
   const user = (await db.findUserByEmail(email))!;
   assert.ok(user);
-  assert.equal(user.isEmailVerified, true);
+  assert.equal(user.status, 'active');
 });
 
 test('Mandatory Scenario 2: Logout and Invalidation of Session / Private Access', async () => {

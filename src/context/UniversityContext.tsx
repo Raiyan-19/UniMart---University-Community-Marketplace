@@ -39,6 +39,17 @@ export const UniversityProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       if (univRes.success && univRes.data) {
         setUniversities(univRes.data);
+        const list = univRes.data;
+        if (list.length > 0) {
+          setSelectedUniversityIdState((prev) => {
+            if (list.some((u) => u.id === prev)) return prev;
+            const fallbackId = list[0].id;
+            try {
+              localStorage.setItem('unimart_selected_univ', fallbackId);
+            } catch {}
+            return fallbackId;
+          });
+        }
       }
       if (deptRes.success && deptRes.data) {
         setDepartments(deptRes.data);

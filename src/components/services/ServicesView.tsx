@@ -36,8 +36,8 @@ const getCategoryIcon = (name: string) => {
 
 export const ServicesView: React.FC<ServicesViewProps> = ({ onContactProvider, onOpenAuthModal }) => {
   const { showToast } = useToast();
-  const { isAuthenticated } = useAuth();
-  const { selectedUniversity } = useUniversity();
+  const { user, isAuthenticated } = useAuth();
+  const { selectedUniversity, isLoading: isUnivLoading } = useUniversity();
   const [services, setServices] = useState<CampusService[]>([]);
   const [categories, setCategories] = useState<string[]>([
     'PC & Software',
@@ -83,8 +83,9 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ onContactProvider, o
   };
 
   useEffect(() => {
+    if (isUnivLoading) return;
     fetchServices();
-  }, [selectedUniversity?.id]);
+  }, [selectedUniversity?.id, isUnivLoading]);
 
   useEffect(() => {
     fetchCategories();
@@ -122,8 +123,12 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ onContactProvider, o
 
       if (res.data) {
         const newService = res.data;
-        setServices((prev) => [newService, ...prev]);
-        showToast('Service published successfully! 🎉', 'success');
+        if (!selectedUniversity?.id || newService.universityId === selectedUniversity.id) {
+          setServices((prev) => [newService, ...prev]);
+          showToast('Service published successfully! 🎉', 'success');
+        } else {
+          showToast(`Service published under your campus (${user?.universityShortName || 'your university'})!`, 'success');
+        }
         setIsModalOpen(false);
         setFormTitle('');
         setFormRate('');

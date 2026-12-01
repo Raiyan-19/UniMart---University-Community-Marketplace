@@ -60,7 +60,7 @@ const ReportProblemModal = lazy(() =>
 );
 
 function MainLayout() {
-  const { user, requiresEmailVerification, dismissEmailVerification, isAuthenticated, isLoading: isAuthLoading } = useAuth();
+  const { user, isAuthenticated, isLoading: isAuthLoading } = useAuth();
   const { setSelectedUniversityId } = useUniversity();
   const { showToast } = useToast();
   const lastSyncedUserIdRef = useRef<string | null>(null);
@@ -144,6 +144,7 @@ function MainLayout() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>(initialRoute.category || 'all');
   const [activeChatConversationId, setActiveChatConversationId] = useState<string | null>(null);
+  const [listingsRefreshKey, setListingsRefreshKey] = useState<number>(0);
 
   const mainContentRef = React.useRef<HTMLElement>(null);
 
@@ -189,8 +190,9 @@ function MainLayout() {
             setSelectedProduct(res.data);
           }
         })
-        .catch((err) => {
-          console.error('Failed to load product from route:', err);
+        .catch(() => {
+          showToast('That listing is no longer available.', 'error');
+          window.history.replaceState({ view: 'browse' }, '', '/browse');
         });
     }
   }, []);
@@ -207,6 +209,8 @@ function MainLayout() {
       window.history.replaceState({ view: 'home' }, '', '/');
       setIsNotificationsOpen(false);
       setUnreadCount(0);
+      setUnreadMessagesCount(0);
+      setActiveChatConversationId(null);
       setSelectedProduct(null);
       setProductForOffer(null);
       setIsCreateListingOpen(false);
@@ -276,32 +280,65 @@ function MainLayout() {
   }, [isAuthLoading, currentView, isAuthenticated, user?.role]);
 
   const handleNavigate = (view: string, category?: string, search?: string) => {
+    const normalizedInput = view.replace(/^\/+/, '');
+    const productLinkMatch = normalizedInput.match(/^(?:browse\/)?product\/([^/?#]+)$/);
+    if (productLinkMatch) {
+      const targetId = decodeURIComponent(productLinkMatch[1]);
+      productsApi
+        .getById(targetId)
+        .then((res) => {
+          if (res.data) {
+            setCurrentView('browse');
+            handleSelectProduct(res.data);
+          }
+        })
+        .catch((err: any) => {
+          showToast(err?.message || 'Listing is no longer available.', 'error');
+        });
+      return;
+    }
+
+    let nextView = normalizedInput === 'profile' ? 'settings' : normalizedInput;
+    if (nextView === 'browse' && category?.toLowerCase() === 'services') {
+      nextView = 'services';
+      category = undefined;
+    }
+
     // Intercept navigation to protected routes for unauthenticated users
-    if (isProtectedRoute(view) && !isAuthenticated) {
+    if (isProtectedRoute(nextView) && !isAuthenticated) {
       handleOpenAuth('login');
       return;
     }
 
-    if (view === 'admin' && !isAuthLoading && user?.role !== 'admin') {
+    if (nextView === 'admin' && !isAuthLoading && user?.role !== 'admin') {
       setCurrentView('home');
       window.history.pushState({ view: 'home' }, '', '/');
       return;
     }
 
-    const cat = category || (view === 'browse' ? activeCategoryFilter : undefined);
-    if (category) {
+    const cat =
+      category !== undefined
+        ? category
+        : search !== undefined
+          ? 'all'
+          : nextView === 'browse'
+            ? activeCategoryFilter
+            : undefined;
+    if (category !== undefined) {
       setActiveCategoryFilter(category);
+    } else if (search !== undefined) {
+      setActiveCategoryFilter('all');
     }
-    const s = search !== undefined ? search : view === 'browse' ? searchQuery : undefined;
+    const s = search !== undefined ? search : nextView === 'browse' ? searchQuery : undefined;
     if (search !== undefined) {
       setSearchQuery(search);
     }
-    setCurrentView(view);
+    setCurrentView(nextView);
     setSelectedProduct(null);
 
-    const newUrl = buildRouteUrl(view, cat, undefined, s);
+    const newUrl = buildRouteUrl(nextView, cat, undefined, s);
     if (window.location.pathname + window.location.search !== newUrl) {
-      window.history.pushState({ view, category: cat, search: s }, '', newUrl);
+      window.history.pushState({ view: nextView, category: cat, search: s }, '', newUrl);
     }
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -357,9 +394,7 @@ function MainLayout() {
       if (res.success && res.data) {
         setActiveChatConversationId(res.data.id);
       }
-      setSelectedProduct(null);
-      setCurrentView('messages');
-      window.history.pushState({ view: 'messages' }, '', '/messages');
+      handleNavigate('messages');
     } catch (err: any) {
       showToast(err.message || 'Could not start conversation with seller.', 'error');
     }
@@ -409,8 +444,7 @@ function MainLayout() {
         }
       }
       showToast(`Opening campus direct chat with ${providerName}...`, 'info');
-      setCurrentView('messages');
-      window.history.pushState({ view: 'messages' }, '', '/messages');
+      handleNavigate('messages');
     } catch (err: any) {
       showToast(err.message || 'Could not start chat with service provider.', 'error');
     }
@@ -460,6 +494,7 @@ function MainLayout() {
           {currentView === 'browse' && (
             <BrowseMarketplaceView
               selectedCategoryProp={activeCategoryFilter}
+              onCategoryChange={(cat) => setActiveCategoryFilter(cat)}
               searchQueryProp={searchQuery}
               onSearchChange={(q) => setSearchQuery(q)}
               onSelectProduct={handleSelectProduct}
@@ -474,6 +509,7 @@ function MainLayout() {
               onRedirectLogin={() => handleOpenAuth('login')}
             >
               <MyListingsView
+                refreshKey={listingsRefreshKey}
                 onOpenCreateListing={handleOpenCreateListing}
                 onSelectProduct={handleSelectProduct}
                 onEditProduct={handleEditProduct}
@@ -490,9 +526,14 @@ function MainLayout() {
               <MessagesChatView
                 initialConversationId={activeChatConversationId}
                 onViewProduct={(pid) => {
-                  productsApi.getById(pid).then((res) => {
-                    if (res.data) handleSelectProduct(res.data);
-                  });
+                  productsApi
+                    .getById(pid)
+                    .then((res) => {
+                      if (res.data) handleSelectProduct(res.data);
+                    })
+                    .catch((err: any) => {
+                      showToast(err?.message || 'Unable to load listing details.', 'error');
+                    });
                 }}
                 onOpenMakeOffer={(p) => setProductForOffer(p)}
                 onUnreadMessagesChange={setUnreadMessagesCount}
@@ -595,9 +636,11 @@ function MainLayout() {
           <MakeOfferModal
             product={productForOffer}
             onClose={() => setProductForOffer(null)}
-            onOfferSubmitted={() => {
-              setCurrentView('messages');
-              window.history.pushState({ view: 'messages' }, '', '/messages');
+            onOfferSubmitted={(conversationId) => {
+              if (conversationId) {
+                setActiveChatConversationId(conversationId);
+              }
+              handleNavigate('messages');
             }}
           />
         )}
@@ -610,8 +653,8 @@ function MainLayout() {
               setEditingProduct(null);
             }}
             onSuccess={() => {
-              setCurrentView('my-listings');
-              window.history.pushState({ view: 'my-listings' }, '', '/my-listings');
+              setListingsRefreshKey((k) => k + 1);
+              handleNavigate('my-listings');
             }}
           />
         )}
@@ -629,12 +672,9 @@ function MainLayout() {
 
       {/* Auth Modal (Login / Register / Reset Password) */}
       <AuthModal
-        isOpen={isAuthModalOpen || requiresEmailVerification}
-        initialMode={requiresEmailVerification ? 'verify' : authModalMode}
+        isOpen={isAuthModalOpen}
+        initialMode={authModalMode}
         onClose={() => {
-          if (requiresEmailVerification) {
-            dismissEmailVerification();
-          }
           setIsAuthModalOpen(false);
           if (isProtectedRoute(currentView) && !isAuthenticated) {
             handleNavigate('home');
@@ -646,7 +686,7 @@ function MainLayout() {
       <NotificationDrawer
         isOpen={isNotificationsOpen}
         onClose={() => setIsNotificationsOpen(false)}
-        onNotificationRead={() => setUnreadCount((c) => Math.max(0, c - 1))}
+        onNotificationRead={(delta = -1) => setUnreadCount((c) => Math.max(0, c + delta))}
         onUpdateUnreadCount={(count) => setUnreadCount(count)}
         onNavigate={handleNavigate}
       />

@@ -10,6 +10,8 @@ import {
   Headphones,
   Armchair,
   GraduationCap,
+  FileText,
+  MoreHorizontal,
   Sparkles,
   ArrowUpDown,
   Filter,
@@ -24,6 +26,7 @@ interface BrowseMarketplaceViewProps {
   onSelectProduct: (product: Product) => void;
   onPostNewListing: () => void;
   selectedCategoryProp?: string;
+  onCategoryChange?: (category: string) => void;
   searchQueryProp?: string;
   onSearchChange?: (query: string) => void;
 }
@@ -37,14 +40,17 @@ const CATEGORY_TABS = [
   { id: 'Electronics', label: 'Electronics', icon: Headphones },
   { id: 'Furniture', label: 'Furniture', icon: Armchair },
   { id: 'University Gear', label: 'Campus Gear', icon: GraduationCap },
+  { id: 'Notes & Materials', label: 'Notes & Materials', icon: FileText },
+  { id: 'Others', label: 'Others', icon: MoreHorizontal },
 ];
 
-const CONDITIONS = ['All', 'Brand New', 'Like New', 'Good Condition', 'Fair Condition'];
+const CONDITIONS = ['All', 'New', 'Like New', 'Good Condition', 'Used'];
 
 export const BrowseMarketplaceView: React.FC<BrowseMarketplaceViewProps> = ({
   onSelectProduct,
   onPostNewListing,
   selectedCategoryProp,
+  onCategoryChange,
   searchQueryProp,
   onSearchChange,
 }) => {
@@ -174,6 +180,7 @@ export const BrowseMarketplaceView: React.FC<BrowseMarketplaceViewProps> = ({
     setDebouncedSearch('');
     if (onSearchChange) onSearchChange('');
     setSelectedCategory('all');
+    if (onCategoryChange) onCategoryChange('all');
     setSelectedCondition('All');
     setSelectedSellerType('all');
     setMinPrice('');
@@ -194,7 +201,10 @@ export const BrowseMarketplaceView: React.FC<BrowseMarketplaceViewProps> = ({
           return (
             <button
               key={cat.id}
-              onClick={() => setSelectedCategory(cat.id)}
+              onClick={() => {
+                setSelectedCategory(cat.id);
+                if (onCategoryChange) onCategoryChange(cat.id);
+              }}
               className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition shrink-0 border cursor-pointer ${
                 isActive
                   ? 'bg-emerald-800 text-white border-emerald-800 shadow-xs'
@@ -331,8 +341,11 @@ export const BrowseMarketplaceView: React.FC<BrowseMarketplaceViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={fetchProducts}
-              className="mt-2 w-full py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-semibold rounded-lg transition"
+              onClick={() => {
+                setDebouncedMinPrice(minPrice);
+                setDebouncedMaxPrice(maxPrice);
+              }}
+              className="mt-2 w-full py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-semibold rounded-lg transition cursor-pointer"
             >
               Apply Price
             </button>

@@ -90,12 +90,28 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
   const { showToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const latestImagesRef = useRef<string[]>(images);
+  const cancelledUploadIdsRef = useRef<Set<string>>(new Set());
+  const activeUploadsRef = useRef<UploadItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [activeUploads, setActiveUploads] = useState<UploadItem[]>([]);
 
   useEffect(() => {
     latestImagesRef.current = images;
   }, [images]);
+
+  useEffect(() => {
+    activeUploadsRef.current = activeUploads;
+  }, [activeUploads]);
+
+  useEffect(() => {
+    return () => {
+      activeUploadsRef.current.forEach((u) => {
+        try {
+          URL.revokeObjectURL(u.previewUrl);
+        } catch {}
+      });
+    };
+  }, []);
 
   const updateUploadingState = (uploads: UploadItem[]) => {
     const uploading = uploads.some((u) => u.status === 'uploading');
@@ -106,7 +122,9 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
-    const currentTotal = images.length + activeUploads.filter((u) => u.status === 'uploading').length;
+    const currentUploads = activeUploadsRef.current;
+    const currentTotal =
+      latestImagesRef.current.length + currentUploads.filter((u) => u.status === 'uploading').length;
     const slotCheck = validateImageSlots(currentTotal, files.length, maxImages);
 
     if (slotCheck.allowedCount <= 0) {
@@ -132,7 +150,7 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
       }
 
       // Prevent duplicate selection by name and size
-      const isDuplicateInActive = activeUploads.some(
+      const isDuplicateInActive = currentUploads.some(
         (u) => u.file && u.file.name === file.name && u.file.size === file.size
       );
       if (isDuplicateInActive) {
@@ -154,17 +172,20 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
       status: 'uploading',
     }));
 
-    const nextUploads = [...activeUploads, ...newItems];
-    setActiveUploads(nextUploads);
-    updateUploadingState(nextUploads);
+    setActiveUploads((prev) => {
+      const nextUploads = [...prev, ...newItems];
+      updateUploadingState(nextUploads);
+      return nextUploads;
+    });
 
     // Upload each file individually to the backend
     for (const item of newItems) {
-      if (!item.file) continue;
+      if (!item.file || cancelledUploadIdsRef.current.has(item.id)) continue;
 
       try {
         // Resize and compress large photos client-side before upload
         const { dataUrl: base64Data, mimeType: encodedMime } = await compressImageToDataUrl(item.file);
+        if (cancelledUploadIdsRef.current.has(item.id)) continue;
 
         // Update progress indication
         setActiveUploads((prev) =>
@@ -177,6 +198,11 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
           filename: item.file.name,
           mimeType: encodedMime,
         });
+
+        if (cancelledUploadIdsRef.current.has(item.id)) {
+          cancelledUploadIdsRef.current.delete(item.id);
+          continue;
+        }
 
         if (res.success && res.url) {
           // Success: clean up temporary object URL and append using latest ref so batch uploads never overwrite
@@ -194,7 +220,10 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
           throw new Error(res.error || 'Failed to upload image.');
         }
       } catch (err: any) {
-        showToast(err.message || `Failed to upload "${item.file.name}".`, 'error');
+        if (!cancelledUploadIdsRef.current.has(item.id)) {
+          showToast(err.message || `Failed to upload "${item.file.name}".`, 'error');
+        }
+        cancelledUploadIdsRef.current.delete(item.id);
         URL.revokeObjectURL(item.previewUrl);
 
         setActiveUploads((prev) => {
@@ -242,6 +271,7 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
   };
 
   const handleCancelUpload = (uploadId: string) => {
+    cancelledUploadIdsRef.current.add(uploadId);
     setActiveUploads((prev) => {
       const target = prev.find((u) => u.id === uploadId);
       if (target) {

@@ -24,7 +24,7 @@ interface FAQItem {
 const FAQS: FAQItem[] = [
   {
     q: 'How do I create and verify my account on UniMart?',
-    a: 'Click on "Sign In / Register" in the top navigation bar, select your campus (e.g. BAUST, DU, RU, BRUR), and register using your official university email domain (@baust.edu.bd, @du.ac.bd, etc.). Once registered, sign in immediately with your credentials.',
+    a: 'Click on "Sign Up" in the top navigation bar, select your campus (e.g. BAUST, DU, RU, BRUR), and register using your official university email domain (@baust.edu.bd, @du.ac.bd, etc.). Once registered, click "Log In" with your credentials.',
     category: 'getting-started',
   },
   {
@@ -120,14 +120,20 @@ export const HelpSupportView: React.FC<HelpSupportViewProps> = ({ onOpenReportMo
               <input
                 type="text"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setOpenFaqIndex(0);
+                }}
                 placeholder="Search help topics (e.g. post listing, verification, safety, payment...)"
                 className="w-full pl-10 pr-10 py-3 bg-white text-slate-900 text-xs sm:text-sm rounded-xl font-medium shadow-md focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-all placeholder:text-slate-400"
               />
               {search && (
                 <button
                   type="button"
-                  onClick={() => setSearch('')}
+                  onClick={() => {
+                    setSearch('');
+                    setOpenFaqIndex(0);
+                  }}
                   className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                   aria-label="Clear search"
                 >

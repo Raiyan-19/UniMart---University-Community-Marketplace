@@ -22,7 +22,6 @@ export interface User {
   studentId?: string;       // Populated when role === 'student'
   designation?: string;     // Populated when role === 'teacher'
   currentSemester?: string;
-  isEmailVerified: boolean;
   isVerified: boolean;      // Admin verification
   status: UserStatus;
   createdAt: string;
@@ -259,10 +258,6 @@ export interface AuthResponse {
   user?: User;
   token?: string;
   message?: string;
-  requiresEmailVerification?: boolean;
-  emailSent?: boolean;
-  emailDeliveryError?: string;
-  emailDeliveryProvider?: string;
 }
 
 export interface ApiResponse<T = unknown> {
@@ -270,7 +265,7 @@ export interface ApiResponse<T = unknown> {
   data?: T;
   message?: string;
   error?: string;
-  details?: Record<string, string[]>;
+  details?: Record<string, string>;
 }
 
 export interface AdminStats {

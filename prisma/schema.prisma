@@ -54,9 +54,6 @@ model User {
   studentId               String?
   designation             String?
   currentSemester         String?
-  isEmailVerified         Boolean          @default(false)
-  emailVerificationToken  String?
-  emailVerificationExpires DateTime?
   resetPasswordToken      String?
   resetPasswordExpires    DateTime?
   isVerified              Boolean          @default(false)
